@@ -1,6 +1,6 @@
 # dday
 
-D-Day countdown service. This repository currently contains the Kotlin backend skeleton in `backend/`. A frontend may be added later. There is no database yet.
+D-Day countdown service. This repository is the Kotlin backend. There is no database yet.
 
 ## Versions
 
@@ -22,7 +22,6 @@ JDK 25.
 ## Run
 
 ```bash
-cd backend
 ./gradlew bootRun
 ```
 
@@ -32,6 +31,5 @@ cd backend
 ## Build
 
 ```bash
-cd backend
 ./gradlew build
 ```

@@ -13,5 +13,4 @@ jobs:
           distribution: temurin
           java-version: "25"
       - name: Build
-        working-directory: backend
         run: ./gradlew build --no-daemon
