@@ -1,6 +1,6 @@
 # dday
 
-D-Day countdown service. This repository is the Kotlin backend. There is no database yet.
+D-Day countdown service. This repository is the Kotlin backend. Korean public holidays are stored in an embedded H2 database.
 
 ## Versions
 
@@ -27,6 +27,23 @@ JDK 25.
 
 - `GET http://localhost:8080/ping` returns `{"status":"ok"}`
 - `GET http://localhost:8080/actuator/health` is the Actuator health endpoint
+
+## Korean public holidays
+
+Holidays come from the KASI 특일 정보 API (`getRestDeInfo` on data.go.kr). Rows are upserted on `(locdate, seq)` and read back from the database. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. Local data lives in `./data`, which is gitignored. There is no JPA.
+
+The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
+
+```bash
+export DATA_GO_KR_SERVICE_KEY='your-key'
+./gradlew bootRun
+```
+
+- `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` from the database. `month` (1–12) is optional.
+- `POST /holidays/sync?year=2026` loads that year from KASI and upserts it.
+- A daily job at 04:15 Asia/Seoul syncs the current and next year.
+
+`getRestDeInfo` documents `solMonth` as optional. Sync asks for the whole year first. If that call is rejected or returns no rows, it requests January through December.
 
 ## Build
 

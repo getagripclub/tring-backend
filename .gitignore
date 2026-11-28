@@ -33,3 +33,5 @@ out/
 
 .kotlin
 .DS_Store
+
+data/
