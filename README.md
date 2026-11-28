@@ -1,6 +1,6 @@
 # dday
 
-D-Day countdown service. This repository is the Kotlin backend. There is no database yet.
+D-Day countdown service. This repository is the Kotlin backend. Korean public holidays are stored in an embedded H2 database.
 
 ## Versions
 
@@ -27,6 +27,26 @@ JDK 25.
 
 - `GET http://localhost:8080/ping` returns `{"status":"ok"}`
 - `GET http://localhost:8080/actuator/health` is the Actuator health endpoint
+
+## Korean public holidays
+
+Holidays come from the KASI 특일 정보 API (`getRestDeInfo` on data.go.kr). Rows are upserted on `(locdate, seq)` and read back from the database. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. Local data lives in `./data`, which is gitignored. There is no JPA.
+
+The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
+
+```bash
+export DATA_GO_KR_SERVICE_KEY='your-key'
+export ADMIN_API_TOKEN='a-long-random-token'
+./gradlew bootRun
+```
+
+- `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` from the database. `month` (1–12) is optional.
+- A daily job at 00:00 Asia/Seoul syncs the current year through two years ahead (for example 2026, 2027, and 2028). Past years are left as stored.
+- `POST /admin/holidays/sync` runs that same range immediately. `POST /admin/holidays/sync?year=2026` syncs one year. Send `Authorization: Bearer $ADMIN_API_TOKEN`. The project has no user accounts, so this static token is the admin check. If `ADMIN_API_TOKEN` is unset the endpoint is disabled and responds 404. A missing or wrong token responds 401. There is no public sync endpoint.
+
+Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and is tried up to 3 times with exponential backoff and jitter. A year that still fails is logged and skipped. Stored rows for that year stay as they are. An empty successful response also leaves stored rows unchanged. A successful response with holidays upserts them and removes rows for that year that are no longer returned.
+
+`getRestDeInfo` is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December.
 
 ## Build
 
