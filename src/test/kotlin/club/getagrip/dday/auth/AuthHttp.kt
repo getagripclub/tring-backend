@@ -18,6 +18,15 @@ internal class AuthHttp(port: Int) {
     fun post(path: String, json: String? = null, token: String? = null): HttpResult =
         exchange(HttpMethod.POST, path, json, token)
 
+    fun put(path: String, json: String, token: String? = null): HttpResult =
+        exchange(HttpMethod.PUT, path, json, token)
+
+    fun patch(path: String, json: String, token: String? = null): HttpResult =
+        exchange(HttpMethod.PATCH, path, json, token)
+
+    fun delete(path: String, token: String? = null): HttpResult =
+        exchange(HttpMethod.DELETE, path, null, token)
+
     private fun exchange(method: HttpMethod, path: String, json: String?, token: String?): HttpResult {
         val request = http.method(method)
             .uri(path)

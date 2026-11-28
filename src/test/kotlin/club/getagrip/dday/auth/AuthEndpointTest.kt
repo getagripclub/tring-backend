@@ -28,6 +28,7 @@ class AuthEndpointTest(
 
     @BeforeEach
     fun clear() {
+        jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
         jdbc.sql("DELETE FROM app_user").update()
     }
@@ -159,7 +160,7 @@ class AuthEndpointTest(
 
         val created = session(http.post("/auth/signup", account(email(), PASSWORD)))
         val parts = created.access.split('.')
-        val tampered = parts[2].dropLast(1) + if (parts[2].last() == 'A') "B" else "A"
+        val tampered = parts[2].replaceFirstChar { if (it == 'A') 'B' else 'A' }
         assertThat(http.get("/users/me", "${parts[0]}.${parts[1]}.$tampered").status).isEqualTo(401)
 
         val asAdmin = http.get("/users/me", "test-admin-token")

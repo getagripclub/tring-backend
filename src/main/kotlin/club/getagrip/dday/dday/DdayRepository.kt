@@ -1,0 +1,105 @@
+package club.getagrip.dday.dday
+
+import java.sql.ResultSet
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+
+data class StoredDday(
+    val id: UUID,
+    val userId: UUID,
+    val name: String,
+    val date: LocalDate,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+)
+
+@Repository
+class DdayRepository(
+    private val jdbc: JdbcClient,
+) {
+    fun insert(dday: StoredDday) {
+        jdbc.sql(
+            """
+            INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
+            VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
+            """.trimIndent(),
+        )
+            .param("id", dday.id)
+            .param("userId", dday.userId)
+            .param("name", dday.name)
+            .param("targetDate", dday.date)
+            .param("createdAt", dday.createdAt.toEpochMilli())
+            .param("updatedAt", dday.updatedAt.toEpochMilli())
+            .update()
+    }
+
+    fun findOwned(id: UUID, userId: UUID): StoredDday? =
+        jdbc.sql(
+            """
+            SELECT id, user_id, name, target_date, created_at, updated_at
+            FROM dday
+            WHERE id = :id AND user_id = :userId
+            """.trimIndent(),
+        )
+            .param("id", id)
+            .param("userId", userId)
+            .query { rs, _ -> rs.toDday() }
+            .optional()
+            .orElse(null)
+
+    fun listOwned(userId: UUID): List<StoredDday> =
+        jdbc.sql(
+            """
+            SELECT id, user_id, name, target_date, created_at, updated_at
+            FROM dday
+            WHERE user_id = :userId
+            ORDER BY target_date ASC, created_at ASC, id ASC
+            """.trimIndent(),
+        )
+            .param("userId", userId)
+            .query { rs, _ -> rs.toDday() }
+            .list()
+
+    fun update(dday: StoredDday): Boolean {
+        val rows = jdbc.sql(
+            """
+            UPDATE dday
+            SET name = :name, target_date = :targetDate, updated_at = :updatedAt
+            WHERE id = :id AND user_id = :userId
+            """.trimIndent(),
+        )
+            .param("id", dday.id)
+            .param("userId", dday.userId)
+            .param("name", dday.name)
+            .param("targetDate", dday.date)
+            .param("updatedAt", dday.updatedAt.toEpochMilli())
+            .update()
+        return rows == 1
+    }
+
+    fun deleteOwned(id: UUID, userId: UUID): Boolean {
+        val rows = jdbc.sql(
+            """
+            DELETE FROM dday
+            WHERE id = :id AND user_id = :userId
+            """.trimIndent(),
+        )
+            .param("id", id)
+            .param("userId", userId)
+            .update()
+        return rows == 1
+    }
+
+    private fun ResultSet.toDday(): StoredDday =
+        StoredDday(
+            id = getObject("id", UUID::class.java),
+            userId = getObject("user_id", UUID::class.java),
+            name = getString("name"),
+            date = getObject("target_date", LocalDate::class.java),
+            createdAt = Instant.ofEpochMilli(getLong("created_at")),
+            updatedAt = Instant.ofEpochMilli(getLong("updated_at")),
+        )
+}

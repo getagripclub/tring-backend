@@ -39,7 +39,9 @@ class AccessTokenTest {
     fun `tampered signature and alg none are rejected`() {
         val token = tokens.issue(userId)
         val parts = token.split('.')
-        val flipped = parts[2].dropLast(1) + if (parts[2].last() == 'A') "B" else "A"
+        // A 32-byte HMAC ends on a partial base64 quantum, so the final character can
+        // change without changing the decoded signature. Flip the first character.
+        val flipped = parts[2].replaceFirstChar { if (it == 'A') 'B' else 'A' }
         assertThat(tokens.verify("${parts[0]}.${parts[1]}.$flipped")).isNull()
 
         val noneHeader = java.util.Base64.getUrlEncoder().withoutPadding()

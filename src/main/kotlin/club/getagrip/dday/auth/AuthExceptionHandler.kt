@@ -6,6 +6,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 
 @RestControllerAdvice
 class AuthExceptionHandler {
@@ -24,4 +25,10 @@ class AuthExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun unreadable(): ResponseEntity<Map<String, String>> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("error" to "Request body is invalid"))
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException::class)
+    fun typeMismatch(ex: MethodArgumentTypeMismatchException): ResponseEntity<Map<String, String>> {
+        val name = ex.name.takeIf { it.isNotBlank() } ?: "value"
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("error" to "$name is invalid"))
+    }
 }
