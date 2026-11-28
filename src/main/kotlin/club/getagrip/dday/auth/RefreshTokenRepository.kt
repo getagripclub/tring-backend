@@ -1,0 +1,113 @@
+package club.getagrip.dday.auth
+
+import java.security.SecureRandom
+import java.sql.ResultSet
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+
+data class RefreshTokenRow(
+    val userId: UUID,
+    val familyId: UUID,
+    val expiresAt: Instant,
+    val revokedAt: Instant?,
+)
+
+@Repository
+class RefreshTokenRepository(
+    private val jdbc: JdbcClient,
+) {
+    private val random = SecureRandom()
+
+    fun insert(userId: UUID, familyId: UUID, expiresAt: Instant, createdAt: Instant): String {
+        val raw = newToken()
+        jdbc.sql(
+            """
+            INSERT INTO refresh_token (
+                id, user_id, token_hash, family_id, expires_at, revoked_at, created_at
+            )
+            VALUES (
+                :id, :userId, :tokenHash, :familyId, :expiresAt, NULL, :createdAt
+            )
+            """.trimIndent(),
+        )
+            .param("id", UUID.randomUUID())
+            .param("userId", userId)
+            .param("tokenHash", TokenHasher.sha256(raw))
+            .param("familyId", familyId)
+            .param("expiresAt", expiresAt.toEpochMilli())
+            .param("createdAt", createdAt.toEpochMilli())
+            .update()
+        return raw
+    }
+
+    fun findByHash(tokenHash: String): RefreshTokenRow? =
+        jdbc.sql(
+            """
+            SELECT user_id, family_id, expires_at, revoked_at
+            FROM refresh_token
+            WHERE token_hash = :tokenHash
+            """.trimIndent(),
+        )
+            .param("tokenHash", tokenHash)
+            .query { rs, _ -> rs.toRow() }
+            .optional()
+            .orElse(null)
+
+    fun claimActive(tokenHash: String, now: Instant): Boolean =
+        jdbc.sql(
+            """
+            UPDATE refresh_token
+            SET revoked_at = :now
+            WHERE token_hash = :tokenHash
+              AND revoked_at IS NULL
+              AND expires_at > :now
+            """.trimIndent(),
+        )
+            .param("tokenHash", tokenHash)
+            .param("now", now.toEpochMilli())
+            .update() == 1
+
+    fun revokeFamily(familyId: UUID, now: Instant) {
+        jdbc.sql(
+            """
+            UPDATE refresh_token
+            SET revoked_at = :now
+            WHERE family_id = :familyId
+              AND revoked_at IS NULL
+            """.trimIndent(),
+        )
+            .param("familyId", familyId)
+            .param("now", now.toEpochMilli())
+            .update()
+    }
+
+    fun deleteByHash(tokenHash: String) {
+        jdbc.sql("DELETE FROM refresh_token WHERE token_hash = :tokenHash")
+            .param("tokenHash", tokenHash)
+            .update()
+    }
+
+    private fun newToken(): String {
+        val bytes = ByteArray(TOKEN_BYTES)
+        random.nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    private fun ResultSet.toRow(): RefreshTokenRow {
+        val revokedMillis = getLong("revoked_at")
+        val revokedAt = if (wasNull()) null else Instant.ofEpochMilli(revokedMillis)
+        return RefreshTokenRow(
+            userId = getObject("user_id", UUID::class.java),
+            familyId = getObject("family_id", UUID::class.java),
+            expiresAt = Instant.ofEpochMilli(getLong("expires_at")),
+            revokedAt = revokedAt,
+        )
+    }
+
+    private companion object {
+        const val TOKEN_BYTES = 32
+    }
+}
