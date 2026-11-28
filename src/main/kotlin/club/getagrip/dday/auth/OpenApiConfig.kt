@@ -29,7 +29,7 @@ class OpenApiConfig {
                 .title("dday")
                 .version("0.0.1")
                 .description(
-                    "D-Day countdown API. Personal D-Days and the current user use an access JWT. " +
+                    "D-Day countdown API. Personal D-Days, monthly schedules, and the current user use an access JWT. " +
                         "Admin routes use ADMIN_API_TOKEN.",
                 ),
         )

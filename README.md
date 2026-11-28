@@ -30,7 +30,15 @@ JDK 25.
 
 ## Korean public holidays
 
-Holidays come from the KASI 특일 정보 API (`getRestDeInfo` on data.go.kr). Rows are upserted on `(locdate, seq)` and read back from the database. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. Local data lives in `./data`, which is gitignored. There is no JPA.
+Holidays come from the KASI 특일 정보 API on data.go.kr. Sync calls three operations on `SpcdeInfoService`, with the same service key, timeouts, and retries:
+
+| Operation | What it returns | `kind` |
+| --- | --- | --- |
+| `getRestDeInfo` | Public rest days (days off) | `rest` |
+| `getHoliDeInfo` | National holidays, including days that are not days off (for example 제헌절) | `national` |
+| `getAnniversaryInfo` | Anniversaries (for example 식목일) | `anniversary` |
+
+Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. Local data lives in `./data`, which is gitignored. There is no JPA.
 
 The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
 
@@ -40,13 +48,13 @@ export ADMIN_API_TOKEN='a-long-random-token'
 ./gradlew bootRun
 ```
 
-- `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` from the database. `month` (1–12) is optional.
-- A daily job at 00:00 Asia/Seoul syncs the current year through two years ahead (for example 2026, 2027, and 2028). Past years are left as stored.
+- `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` for stored rest days (`getRestDeInfo`). `month` (1–12) is optional. National holidays that are not rest days, and anniversaries, are stored but are not included here.
+- A daily job at 00:00 Asia/Seoul syncs the current year through two years ahead (for example 2026, 2027, and 2028). Past years are left as stored. Each operation is requested for the whole year first. An operation that returns no rows leaves that operation's stored rows unchanged. Rows are replaced only for operations that returned at least one row. If every operation returns no rows, the stored year is left unchanged.
 - `POST /admin/holidays/sync` runs that same range immediately. `POST /admin/holidays/sync?year=2026` syncs one year. Send `Authorization: Bearer $ADMIN_API_TOKEN`. User access JWTs are not accepted here. If `ADMIN_API_TOKEN` is unset the endpoint is disabled and responds 404. A missing or wrong token responds 401. There is no public sync endpoint.
 
-Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and is tried up to 3 times with exponential backoff and jitter. A year that still fails is logged and skipped. Stored rows for that year stay as they are. An empty successful response also leaves stored rows unchanged. A successful response with holidays upserts them and removes rows for that year that are no longer returned.
+Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and is tried up to 3 times with exponential backoff and jitter. A year that still fails is logged and skipped. Stored rows for that year stay as they are. An operation that returns rows upserts them and removes that operation's stored rows for the year that were not returned. An operation that returns no rows does not change its stored rows.
 
-`getRestDeInfo` is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December.
+Each operation is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December for that operation.
 
 ## Accounts
 
@@ -99,6 +107,33 @@ Response:
 
 `name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
 
+## Monthly schedule
+
+`GET /schedules?year=2026&month=12` returns the caller's D-Days and the stored special days for that month in one response. There is no paging. Send `Authorization: Bearer` with an access JWT. A missing or invalid token is `401`.
+
+`year` is required, from 1900 through 2100. `month` is required, from 1 through 12. A missing or invalid value is `400` with `{"error":"..."}`.
+
+D-Days are only the caller's rows whose `date` falls in the month, including the first and last day. They use the same item shape as `GET /ddays` and are sorted by date. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
+
+```json
+{
+  "year": 2026,
+  "month": 12,
+  "ddays": [
+    {
+      "id": "6f1b1c3e-8a0d-4e2a-9c3b-1d2e3f4a5b6c",
+      "name": "Trip",
+      "date": "2026-12-25",
+      "createdAt": "2026-11-28T15:04:05.123Z",
+      "updatedAt": "2026-11-28T15:04:05.123Z"
+    }
+  ],
+  "holidays": [
+    {"date": "2026-12-25", "name": "크리스마스", "isHoliday": true, "kind": "rest"}
+  ]
+}
+```
+
 ### Environment
 
 | Variable | Default | Meaning |
@@ -134,7 +169,7 @@ export SPRING_PROFILES_ACTIVE=local
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - OpenAPI: http://localhost:8080/v3/api-docs
 
-In Authorize, paste a user access token to call `/users/me` and `/ddays`, or paste `ADMIN_API_TOKEN` to call `/admin/holidays/sync`. Both use the Bearer scheme.
+In Authorize, paste a user access token to call `/users/me`, `/ddays`, and `/schedules`, or paste `ADMIN_API_TOKEN` to call `/admin/holidays/sync`. Both use the Bearer scheme.
 
 ## Build
 
