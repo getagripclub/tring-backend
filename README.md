@@ -41,7 +41,7 @@ export DATA_GO_KR_SERVICE_KEY='your-key'
 
 - `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` from the database. `month` (1–12) is optional.
 - `POST /holidays/sync?year=2026` loads that year from KASI and upserts it.
-- A daily job at 04:15 Asia/Seoul syncs the current and next year.
+- A daily job at 00:00 Asia/Seoul syncs the current and next year.
 
 `getRestDeInfo` documents `solMonth` as optional. Sync asks for the whole year first. If that call is rejected or returns no rows, it requests January through December.
 

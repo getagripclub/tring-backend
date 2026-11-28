@@ -9,7 +9,7 @@ internal const val HOLIDAY_YEAR_MAX = 2100
 class HolidayProperties {
     var serviceKey: String = ""
     var baseUrl: String = DEFAULT_BASE_URL
-    var syncCron: String = "0 15 4 * * *"
+    var syncCron: String = "0 0 0 * * *"
     var numOfRows: Int = 100
 
     fun syncEnabled(): Boolean = serviceKey.trim().isNotEmpty()
