@@ -34,8 +34,24 @@ class DdayService(
     }
 
     @Transactional(readOnly = true)
-    fun list(): List<DdayResponse> =
-        ddays.listOwned(currentUserId()).map { it.toResponse() }
+    fun list(page: Int, size: Int, sort: List<String>?): DdayPageResponse {
+        val index = requirePage(page)
+        val pageSize = requirePageSize(size)
+        val orders = parseDdaySort(sort)
+        val userId = currentUserId()
+        val total = ddays.countOwned(userId)
+        val offset = index.toLong() * pageSize.toLong()
+        val rows = ddays.listOwned(userId, orders, pageSize, offset)
+        val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
+        return DdayPageResponse(
+            content = rows.map { it.toResponse() },
+            page = index,
+            size = pageSize,
+            totalElements = total,
+            totalPages = totalPages,
+            hasNext = (index + 1L) * pageSize < total,
+        )
+    }
 
     @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse =

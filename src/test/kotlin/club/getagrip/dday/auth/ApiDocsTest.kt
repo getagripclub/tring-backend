@@ -30,7 +30,14 @@ class ApiDocsLocalProfileTest {
         assertThat(root.path("paths").path("/auth/refresh").path("post").isObject).isTrue()
         assertThat(root.path("paths").path("/auth/logout").path("post").isObject).isTrue()
         assertThat(root.path("paths").path("/users/me").path("get").path("security").toString()).contains("bearer")
-        assertThat(root.path("paths").path("/ddays").path("get").path("security").toString()).contains("bearer")
+        val listDdays = root.path("paths").path("/ddays").path("get")
+        assertThat(listDdays.path("security").toString()).contains("bearer")
+        val parameters = listDdays.path("parameters")
+        val names = (0 until parameters.size()).map { parameters.get(it).path("name").asString() }
+        assertThat(names).withFailMessage("parameters were %s", parameters).contains("page", "size", "sort")
+        val described = (0 until parameters.size()).joinToString(" ") { parameters.get(it).toString() }
+        assertThat(described).contains("createdAt").contains("updatedAt").contains("date").contains("name")
+        assertThat(listDdays.path("description").asString()).contains("capped at 100")
         assertThat(root.path("paths").path("/ddays").path("post").path("security").toString()).contains("bearer")
         assertThat(root.path("paths").path("/ddays/{id}").path("get").path("security").toString()).contains("bearer")
         assertThat(root.path("paths").path("/ddays/{id}").path("put").path("security").toString()).contains("bearer")
