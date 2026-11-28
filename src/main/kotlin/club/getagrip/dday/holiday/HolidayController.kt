@@ -1,7 +1,11 @@
 package club.getagrip.dday.holiday
 
+import club.getagrip.dday.auth.BEARER_SCHEME
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import org.springframework.http.HttpStatus
@@ -35,11 +39,13 @@ data class HolidaySyncReport(
 )
 
 @RestController
+@Tag(name = "Holidays")
 class HolidayController(
     private val repository: HolidayRepository,
     private val syncService: HolidaySyncService,
 ) {
     @GetMapping("/holidays")
+    @Operation(summary = "List Korean public holidays stored for a year")
     fun list(
         @RequestParam year: Int,
         @RequestParam(required = false) month: Int?,
@@ -52,6 +58,11 @@ class HolidayController(
     }
 
     @PostMapping("/admin/holidays/sync")
+    @Operation(
+        summary = "Sync Korean public holidays",
+        description = "Requires Authorization: Bearer ADMIN_API_TOKEN. A user access JWT is not accepted.",
+    )
+    @SecurityRequirement(name = BEARER_SCHEME)
     fun sync(@RequestParam(required = false) year: Int?): HolidaySyncReport {
         val results = if (year == null) {
             syncService.syncUpcomingYears()

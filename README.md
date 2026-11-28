@@ -42,11 +42,66 @@ export ADMIN_API_TOKEN='a-long-random-token'
 
 - `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` from the database. `month` (1–12) is optional.
 - A daily job at 00:00 Asia/Seoul syncs the current year through two years ahead (for example 2026, 2027, and 2028). Past years are left as stored.
-- `POST /admin/holidays/sync` runs that same range immediately. `POST /admin/holidays/sync?year=2026` syncs one year. Send `Authorization: Bearer $ADMIN_API_TOKEN`. The project has no user accounts, so this static token is the admin check. If `ADMIN_API_TOKEN` is unset the endpoint is disabled and responds 404. A missing or wrong token responds 401. There is no public sync endpoint.
+- `POST /admin/holidays/sync` runs that same range immediately. `POST /admin/holidays/sync?year=2026` syncs one year. Send `Authorization: Bearer $ADMIN_API_TOKEN`. User access JWTs are not accepted here. If `ADMIN_API_TOKEN` is unset the endpoint is disabled and responds 404. A missing or wrong token responds 401. There is no public sync endpoint.
 
 Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and is tried up to 3 times with exponential backoff and jitter. A year that still fails is logged and skipped. Stored rows for that year stay as they are. An empty successful response also leaves stored rows unchanged. A successful response with holidays upserts them and removes rows for that year that are no longer returned.
 
 `getRestDeInfo` is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December.
+
+## Accounts
+
+Mobile clients sign up and log in with email and password. Passwords are stored as BCrypt hashes. A successful signup or login starts a session.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/auth/signup` | Public | Create an account and a session |
+| `POST` | `/auth/login` | Public | Start a session |
+| `POST` | `/auth/refresh` | Refresh token in the JSON body | Rotate the refresh token and issue a new access token |
+| `POST` | `/auth/logout` | Refresh token in the JSON body | Delete that refresh token |
+| `GET` | `/users/me` | `Authorization: Bearer` access JWT | Current user |
+
+`GET /holidays`, `GET /ping`, and `GET /actuator/health` stay public. `POST /admin/**` still uses `ADMIN_API_TOKEN`.
+
+Access tokens are HMAC-SHA256 JWTs. The filter checks the signature and expiry and does not look the token up. Access tokens are not revoked before they expire, and there is no access-token blacklist. Refresh tokens are 32 random bytes. Only their SHA-256 hash is stored. Each refresh revokes the presented token and returns a new one in the same family. Presenting a revoked refresh token again revokes that whole family, so a stolen predecessor cannot keep minting access tokens after the legitimate client has rotated. Refresh one token at a time and replace the stored refresh token on every success. Logout deletes only the refresh token you send. A session on another device keeps its own token.
+
+Sessions are stateless. CSRF protection is off because the client sends `Authorization` headers, not cookies.
+
+### Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JWT_SECRET` | none | HMAC key, UTF-8, at least 32 bytes. Do not commit it. |
+| `JWT_ACCESS_TTL` | `30m` | Access token lifetime. A Spring `Duration`, such as `30m` or `1h`. |
+| `JWT_REFRESH_TTL` | `14d` | Refresh token lifetime. |
+| `API_DOCS_ENABLED` | `false` | `true` turns on Swagger UI and `/v3/api-docs`. |
+
+When `JWT_SECRET` is unset, any profile other than `prod` generates an ephemeral 32-byte key and logs a warning. Tokens from that process stop verifying after a restart. The `prod` profile refuses to start without `JWT_SECRET`. A secret shorter than 32 bytes also refuses to start, in every profile. `JWT_ACCESS_TTL` and `JWT_REFRESH_TTL` must be at least one second.
+
+```bash
+export JWT_SECRET="$(openssl rand -base64 32)"
+export JWT_ACCESS_TTL=30m
+export JWT_REFRESH_TTL=14d
+./gradlew bootRun
+```
+
+Signup body: `{"email":"person@example.com","password":"a-long-password"}`. The response contains `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (access token lifetime in seconds), and `user` (`id`, `email`, `createdAt`). Login and refresh use the same shape. Refresh and logout send `{"refreshToken":"..."}`. Logout responds `204` even when the token is already gone. Passwords are 8 to 72 characters. Email is stored in lowercase. A duplicate email is `409`. A wrong login is `401` with `{"error":"..."}`. Missing authentication on a protected route is `401` JSON, and a forbidden authenticated request is `403` JSON.
+
+### API docs
+
+Swagger UI and the OpenAPI document are off unless you opt in. springdoc-openapi 3.2.1 is the line built for Spring Boot 4.2. Leave the docs off outside a local run. The UI is not authenticated by itself.
+
+```bash
+export JWT_SECRET="$(openssl rand -base64 32)"
+export SPRING_PROFILES_ACTIVE=local
+./gradlew bootRun
+```
+
+`API_DOCS_ENABLED=true` enables the same pages without the `local` profile.
+
+- Swagger UI: http://localhost:8080/swagger-ui.html
+- OpenAPI: http://localhost:8080/v3/api-docs
+
+In Authorize, paste a user access token to call `/users/me`, or paste `ADMIN_API_TOKEN` to call `/admin/holidays/sync`. Both use the Bearer scheme.
 
 ## Build
 
