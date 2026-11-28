@@ -28,6 +28,7 @@ class AuthEndpointTest(
 
     @BeforeEach
     fun clear() {
+        jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
         jdbc.sql("DELETE FROM app_user").update()
     }
