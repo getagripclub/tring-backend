@@ -19,9 +19,10 @@ class HolidaySyncServiceTest {
         val repository = RecordingHolidayRepository()
         val service = service(api, repository, Clock.system(seoul))
 
-        val count = service.syncYear(2026)
+        val result = service.syncYear(2026)
 
-        assertThat(count).isEqualTo(1)
+        assertThat(result.status).isEqualTo(HolidaySyncStatus.UPDATED)
+        assertThat(result.count).isEqualTo(1)
         assertThat(api.calls).containsExactly(Call(2026, null, 1))
         assertThat(repository.replaced).containsExactly(
             KoreanHoliday(20260101, 1, "신정", true, "01"),
@@ -59,9 +60,10 @@ class HolidaySyncServiceTest {
         }
         val repository = RecordingHolidayRepository()
 
-        val count = service(api, repository, Clock.system(seoul)).syncYear(2026)
+        val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
 
-        assertThat(count).isEqualTo(1)
+        assertThat(result.status).isEqualTo(HolidaySyncStatus.UPDATED)
+        assertThat(result.count).isEqualTo(1)
         assertThat(api.calls.first()).isEqualTo(Call(2026, null, 1))
         assertThat(api.calls.map { it.month }).containsExactly(
             null,
@@ -73,20 +75,19 @@ class HolidaySyncServiceTest {
     }
 
     @Test
-    fun `empty year query falls back to each month`() {
-        val api = FakeKasiApi { year, month, _ ->
-            if (month == 1) {
-                page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
-            } else {
-                page(items = emptyList(), totalCount = 0)
-            }
+    fun `empty year query leaves stored rows unchanged`() {
+        val api = FakeKasiApi { _, month, _ ->
+            check(month == null)
+            page(items = emptyList(), totalCount = 0)
         }
         val repository = RecordingHolidayRepository()
 
-        service(api, repository, Clock.system(seoul)).syncYear(2026)
+        val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
 
-        assertThat(api.calls.map { it.month }).contains(null, 1)
-        assertThat(checkNotNull(repository.replaced).map { it.dateName }).containsExactly("신정")
+        assertThat(result.status).isEqualTo(HolidaySyncStatus.UNCHANGED)
+        assertThat(result.count).isZero()
+        assertThat(api.calls).containsExactly(Call(2026, null, 1))
+        assertThat(repository.replaced).isNull()
     }
 
     @Test
@@ -103,9 +104,10 @@ class HolidaySyncServiceTest {
         }
         val repository = RecordingHolidayRepository()
 
-        assertThatThrownBy { service(api, repository, Clock.system(seoul)).syncYear(2026) }
-            .isInstanceOf(KasiApiException::class.java)
-            .hasMessageContaining("30")
+        val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
+
+        assertThat(result.status).isEqualTo(HolidaySyncStatus.FAILED)
+        assertThat(result.error).contains("30")
         assertThat(api.calls).hasSize(1)
         assertThat(repository.replaced).isNull()
     }
@@ -123,17 +125,26 @@ class HolidaySyncServiceTest {
     }
 
     @Test
-    fun `current and next year follow the Asia Seoul calendar`() {
+    fun `scheduled range is the seoul year through two years ahead`() {
         val clock = Clock.fixed(Instant.parse("2026-12-31T15:00:00Z"), seoul)
         val api = FakeKasiApi { year, month, _ ->
             check(month == null)
+            if (year == 2028) {
+                throw KasiApiException("KASI holiday API request failed (timeout)", retryable = true)
+            }
             page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
         }
         val repository = RecordingHolidayRepository()
 
-        service(api, repository, clock).syncCurrentAndNextYear()
+        val results = service(api, repository, clock).syncUpcomingYears()
 
-        assertThat(api.calls.map { it.year }).containsExactly(2027, 2028)
+        assertThat(results.map { it.year }).containsExactly(2027, 2028, 2029)
+        assertThat(results.map { it.status }).containsExactly(
+            HolidaySyncStatus.UPDATED,
+            HolidaySyncStatus.FAILED,
+            HolidaySyncStatus.UPDATED,
+        )
+        assertThat(repository.yearsWritten).containsExactly(2027, 2029)
     }
 
     private fun service(
@@ -189,7 +200,10 @@ class HolidaySyncServiceTest {
     private class RecordingHolidayRepository : HolidayRepository {
         var replaced: List<KoreanHoliday>? = null
 
+        val yearsWritten = mutableListOf<Int>()
+
         override fun replaceYear(year: Int, holidays: List<KoreanHoliday>) {
+            yearsWritten += year
             replaced = holidays
         }
 

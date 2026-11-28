@@ -19,6 +19,22 @@ class KasiHolidayParserTest {
     }
 
     @Test
+    fun `live sample with a one-element item array is one holiday`() {
+        val page = parser.parse(fixture("one-item-array.json"))
+
+        assertThat(page.totalCount).isEqualTo(1)
+        assertThat(page.items).containsExactly(
+            KoreanHoliday(
+                locdate = 20260924,
+                seq = 1,
+                dateName = "추석",
+                isHoliday = true,
+                dateKind = "01",
+            ),
+        )
+    }
+
+    @Test
     fun `single item object is one holiday`() {
         val page = parser.parse(fixture("single-item.json"))
 
@@ -64,6 +80,15 @@ class KasiHolidayParserTest {
             .hasMessageContaining("30")
             .hasMessageContaining("SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
             .hasMessageNotContaining("not JSON")
+    }
+
+    @Test
+    fun `json service key error envelope is an api error`() {
+        assertThatThrownBy { parser.parse(fixture("service-key-error.json")) }
+            .isInstanceOf(KasiApiException::class.java)
+            .hasMessageContaining("30")
+            .hasMessageContaining("등록되지 않은 서비스키")
+            .hasMessageContaining("KASI API error")
     }
 
     @Test

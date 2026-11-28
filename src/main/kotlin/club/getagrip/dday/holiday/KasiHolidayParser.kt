@@ -31,6 +31,10 @@ class KasiHolidayParser(
         } catch (ex: JacksonException) {
             throw KasiApiException("KASI holiday API returned a response that is not JSON", ex)
         }
+        val serviceResponse = root.path("OpenAPI_ServiceResponse")
+        if (!serviceResponse.isMissingNode && !serviceResponse.isNull) {
+            throw KasiApiException(serviceError(serviceResponse.path("cmmMsgHeader")))
+        }
         val header = root.path("response").path("header")
         val resultCode = header.path("resultCode").asString("")
         val resultMsg = header.path("resultMsg").asString("")
@@ -66,7 +70,7 @@ class KasiHolidayParser(
         if (items.isMissingNode || items.isNull) {
             return emptyList()
         }
-        // Zero rows are a string. One row is an object. Several rows are an array.
+        // Zero rows are a string. One row is an object or a one-element array. Several rows are an array.
         if (items.isString) {
             if (items.asString().isBlank()) {
                 return emptyList()
@@ -116,6 +120,14 @@ class KasiHolidayParser(
             isHoliday = isHoliday,
             dateKind = dateKind,
         )
+    }
+
+    private fun serviceError(header: JsonNode): String {
+        val code = header.path("returnReasonCode").asString("").trim().ifBlank { null }
+        val message = header.path("returnAuthMsg").asString("").trim().ifBlank { null }
+            ?: header.path("errMsg").asString("").trim().ifBlank { null }
+            ?: "service error"
+        return if (code == null) "KASI API error: $message" else "KASI API error $code: $message"
     }
 
     private fun intField(node: JsonNode, field: String): Int {

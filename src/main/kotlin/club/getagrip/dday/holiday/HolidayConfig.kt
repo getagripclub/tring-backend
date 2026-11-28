@@ -29,10 +29,22 @@ class HolidayConfig {
     @Bean
     fun kasiRestClient(): RestClient {
         val httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
+            .connectTimeout(CONNECT_TIMEOUT)
             .build()
         val requestFactory = JdkClientHttpRequestFactory(httpClient)
-        requestFactory.setReadTimeout(Duration.ofSeconds(20))
+        requestFactory.setReadTimeout(READ_TIMEOUT)
         return RestClient.builder().requestFactory(requestFactory).build()
+    }
+
+    @Bean
+    fun kasiRetryPause(): RetryPause = RetryPause { delay ->
+        if (!delay.isZero && !delay.isNegative) {
+            Thread.sleep(delay.toMillis())
+        }
+    }
+
+    private companion object {
+        val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(3)
+        val READ_TIMEOUT: Duration = Duration.ofSeconds(5)
     }
 }

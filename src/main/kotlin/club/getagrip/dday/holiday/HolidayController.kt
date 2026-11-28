@@ -1,5 +1,6 @@
 package club.getagrip.dday.holiday
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -21,9 +22,16 @@ data class HolidayResponse(
     val isHoliday: Boolean,
 )
 
-data class HolidaySyncResponse(
+@JsonInclude(JsonInclude.Include.NON_NULL)
+data class HolidayYearSyncResponse(
     val year: Int,
+    val status: String,
     val count: Int,
+    val error: String? = null,
+)
+
+data class HolidaySyncReport(
+    val years: List<HolidayYearSyncResponse>,
 )
 
 @RestController
@@ -43,10 +51,15 @@ class HolidayController(
         return repository.find(year, month).map { it.toResponse() }
     }
 
-    @PostMapping("/holidays/sync")
-    fun sync(@RequestParam year: Int): HolidaySyncResponse {
-        validateYear(year)
-        return HolidaySyncResponse(year = year, count = syncService.syncYear(year))
+    @PostMapping("/admin/holidays/sync")
+    fun sync(@RequestParam(required = false) year: Int?): HolidaySyncReport {
+        val results = if (year == null) {
+            syncService.syncUpcomingYears()
+        } else {
+            validateYear(year)
+            listOf(syncService.syncYear(year))
+        }
+        return HolidaySyncReport(results.map { it.toResponse() })
     }
 
     private fun validateYear(year: Int) {
@@ -58,6 +71,14 @@ class HolidayController(
         }
     }
 }
+
+private fun HolidayYearSync.toResponse(): HolidayYearSyncResponse =
+    HolidayYearSyncResponse(
+        year = year,
+        status = status.name.lowercase(),
+        count = count,
+        error = error,
+    )
 
 private fun KoreanHoliday.toResponse(): HolidayResponse =
     HolidayResponse(

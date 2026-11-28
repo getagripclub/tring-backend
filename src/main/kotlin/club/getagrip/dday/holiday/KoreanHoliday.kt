@@ -18,7 +18,21 @@ data class KasiHolidayPage(
 class KasiApiException(
     message: String,
     cause: Throwable? = null,
+    val retryable: Boolean = false,
 ) : RuntimeException(message, cause)
+
+enum class HolidaySyncStatus {
+    UPDATED,
+    UNCHANGED,
+    FAILED,
+}
+
+data class HolidayYearSync(
+    val year: Int,
+    val status: HolidaySyncStatus,
+    val count: Int = 0,
+    val error: String? = null,
+)
 
 class HolidaySyncDisabledException(
     message: String,

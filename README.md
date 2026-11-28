@@ -36,14 +36,17 @@ The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable,
 
 ```bash
 export DATA_GO_KR_SERVICE_KEY='your-key'
+export ADMIN_API_TOKEN='a-long-random-token'
 ./gradlew bootRun
 ```
 
 - `GET /holidays?year=2026` returns `date`, `name`, and `isHoliday` from the database. `month` (1–12) is optional.
-- `POST /holidays/sync?year=2026` loads that year from KASI and upserts it.
-- A daily job at 00:00 Asia/Seoul syncs the current and next year.
+- A daily job at 00:00 Asia/Seoul syncs the current year through two years ahead (for example 2026, 2027, and 2028). Past years are left as stored.
+- `POST /admin/holidays/sync` runs that same range immediately. `POST /admin/holidays/sync?year=2026` syncs one year. Send `Authorization: Bearer $ADMIN_API_TOKEN`. The project has no user accounts, so this static token is the admin check. If `ADMIN_API_TOKEN` is unset the endpoint is disabled and responds 404. A missing or wrong token responds 401. There is no public sync endpoint.
 
-`getRestDeInfo` documents `solMonth` as optional. Sync asks for the whole year first. If that call is rejected or returns no rows, it requests January through December.
+Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and is tried up to 3 times with exponential backoff and jitter. A year that still fails is logged and skipped. Stored rows for that year stay as they are. An empty successful response also leaves stored rows unchanged. A successful response with holidays upserts them and removes rows for that year that are no longer returned.
+
+`getRestDeInfo` is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December.
 
 ## Build
 

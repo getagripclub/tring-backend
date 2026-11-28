@@ -12,13 +12,13 @@ class HolidaySyncScheduler(
     private val properties: HolidayProperties,
 ) {
     @Scheduled(cron = "\${dday.holidays.sync-cron:0 0 0 * * *}", zone = "Asia/Seoul")
-    fun syncCurrentAndNextYear() {
+    fun syncUpcomingYears() {
         if (!properties.syncEnabled()) {
             log.warn("Skipping Korean holiday sync because DATA_GO_KR_SERVICE_KEY is not set")
             return
         }
         try {
-            syncService.syncCurrentAndNextYear()
+            syncService.syncUpcomingYears()
         } catch (ex: Exception) {
             log.error("Korean holiday sync failed", ex)
         }

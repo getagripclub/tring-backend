@@ -21,8 +21,13 @@ fun interface KasiHolidayApi {
 class KasiHolidayClient(
     private val restClient: RestClient,
     private val properties: HolidayProperties,
+    private val parser: KasiHolidayParser,
+    private val retry: KasiRequestRetry,
 ) : KasiHolidayApi {
-    override fun fetchRestDeInfo(year: Int, month: Int?, pageNo: Int): String {
+    override fun fetchRestDeInfo(year: Int, month: Int?, pageNo: Int): String =
+        retry.run { fetchOnce(year, month, pageNo) }
+
+    private fun fetchOnce(year: Int, month: Int?, pageNo: Int): String {
         val uri = KasiUris.restDeInfoUri(
             baseUrl = properties.baseUrl,
             serviceKey = properties.serviceKey,
@@ -41,15 +46,31 @@ class KasiHolidayClient(
                 ?: throw KasiApiException("Empty response from the KASI holiday API")
             return bytes.toString(StandardCharsets.UTF_8)
         } catch (ex: RestClientResponseException) {
-            val body = ex.responseBodyAsByteArray.toString(StandardCharsets.UTF_8)
-            if (body.trim().removePrefix("\uFEFF").startsWith("<")) {
-                throw KasiApiException(KasiXmlErrors.describe(body))
-            }
-            throw KasiApiException(
-                "KASI holiday API HTTP ${ex.statusCode.value()}: ${body.trim().take(300)}",
-            )
+            throw httpFailure(ex.statusCode.value(), ex.responseBodyAsByteArray.toString(StandardCharsets.UTF_8))
         } catch (ex: RestClientException) {
-            throw KasiApiException("KASI holiday API request failed (${ex.javaClass.simpleName})")
+            throw KasiApiException(
+                "KASI holiday API request failed (${ex.javaClass.simpleName})",
+                retryable = true,
+            )
         }
+    }
+
+    private fun httpFailure(status: Int, body: String): KasiApiException {
+        val trimmed = body.trim().removePrefix("\uFEFF")
+        if (trimmed.startsWith("<") || trimmed.startsWith("{")) {
+            try {
+                parser.parse(trimmed)
+            } catch (ex: KasiApiException) {
+                val recognized = ex.message?.startsWith("KASI API error") == true ||
+                    ex.message?.contains("XML instead of JSON") == true
+                if (recognized) {
+                    return KasiApiException(ex.message ?: "KASI API error", retryable = false)
+                }
+            }
+        }
+        return KasiApiException(
+            "KASI holiday API HTTP $status: ${trimmed.take(300)}",
+            retryable = status in 500..599,
+        )
     }
 }

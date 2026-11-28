@@ -93,11 +93,12 @@ class HolidayEndpointTest(
     }
 
     @Test
-    fun `sync without a service key is unavailable`() {
-        val response = post("/holidays/sync?year=2026")
+    fun `public sync is removed and admin sync is disabled without a token`() {
+        assertThat(post("/holidays/sync?year=2026").status).isEqualTo(404)
 
-        assertThat(response.status).isEqualTo(503)
-        assertThat(response.body).contains("DATA_GO_KR_SERVICE_KEY")
+        val admin = post("/admin/holidays/sync")
+        assertThat(admin.status).isEqualTo(404)
+        assertThat(admin.body).contains("disabled")
     }
 
     @Test
