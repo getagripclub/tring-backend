@@ -42,7 +42,7 @@ class HolidaySyncEndpointTest(
     fun clear() {
         jdbc.sql("DELETE FROM holiday").update()
         kasi.calls.clear()
-        kasi.response = { year, month, pageNo ->
+        kasi.response = { _, year, month, pageNo ->
             check(month == null) { "expected a year-only fetch, was month=$month page=$pageNo" }
             check(pageNo == 1)
             holidayJson(year)
@@ -57,7 +57,12 @@ class HolidaySyncEndpointTest(
         assertThat(year.path("year").asInt()).isEqualTo(2026)
         assertThat(year.path("status").asString()).isEqualTo("updated")
         assertThat(year.path("count").asInt()).isEqualTo(1)
-        assertThat(kasi.calls).containsExactly(2026)
+        assertThat(kasi.calls.map { it.year }).containsExactly(2026, 2026, 2026)
+        assertThat(kasi.calls.map { it.operation }).containsExactly(
+            KasiOperation.REST,
+            KasiOperation.NATIONAL,
+            KasiOperation.ANNIVERSARY,
+        )
 
         val item = mapper.readTree(get("/holidays?year=2026").body).get(0)
         assertThat(item.path("date").asString()).isEqualTo("2026-01-01")
@@ -72,13 +77,17 @@ class HolidaySyncEndpointTest(
         val years = mapper.readTree(synced.body).path("years")
         assertThat(years.texts { it.path("year").asInt().toString() }).containsExactly("2026", "2027", "2028")
         assertThat(years.texts { it.path("status").asString() }).containsExactly("updated", "updated", "updated")
-        assertThat(kasi.calls).containsExactly(2026, 2027, 2028)
+        assertThat(kasi.calls.map { it.year }).containsExactly(
+            2026, 2026, 2026,
+            2027, 2027, 2027,
+            2028, 2028, 2028,
+        )
     }
 
     @Test
     fun `empty response leaves the stored year untouched`() {
         insert(20260101, "기존")
-        kasi.response = { _, month, _ ->
+        kasi.response = { _, _, month, _ ->
             check(month == null)
             EMPTY_PAGE
         }
@@ -96,7 +105,7 @@ class HolidaySyncEndpointTest(
     @Test
     fun `a failed year is reported and its stored rows stay`() {
         insert(20270101, "기존")
-        kasi.response = { year, month, pageNo ->
+        kasi.response = { _, year, month, pageNo ->
             check(month == null && pageNo == 1)
             if (year == 2027) {
                 throw KasiApiException("KASI holiday API request failed", retryable = true)
@@ -123,15 +132,57 @@ class HolidaySyncEndpointTest(
     }
 
     @Test
+    fun `national holidays and anniversaries are stored without joining the rest-day list`() {
+        insert(20260405, "옛 식목일", source = "anniversary")
+        kasi.response = { operation, year, month, pageNo ->
+            check(year == 2026 && month == null && pageNo == 1)
+            when (operation) {
+                KasiOperation.REST -> holidayJson(year)
+                KasiOperation.NATIONAL -> page(
+                    item(20260301, "삼일절", holiday = true),
+                    item(20260717, "제헌절", holiday = false),
+                )
+                KasiOperation.ANNIVERSARY -> EMPTY_PAGE
+            }
+        }
+
+        val synced = post("/admin/holidays/sync?year=2026", TOKEN)
+        val year = mapper.readTree(synced.body).path("years").get(0)
+        assertThat(year.path("status").asString()).isEqualTo("updated")
+        assertThat(year.path("count").asInt()).isEqualTo(3)
+
+        val restDays = mapper.readTree(get("/holidays?year=2026").body)
+        assertThat(restDays.size()).isEqualTo(1)
+        assertThat(restDays.get(0).path("name").asString()).isEqualTo("신정")
+        assertThat(restDays.get(0).has("kind")).isFalse()
+        assertThat(mapper.readTree(get("/holidays?year=2026&month=7").body).size()).isZero()
+
+        val stored = jdbc.sql(
+            "SELECT date_name, is_holiday, source FROM holiday WHERE locdate BETWEEN 20260101 AND 20261231 ORDER BY locdate",
+        ).query { rs, _ ->
+            Triple(rs.getString("date_name"), rs.getBoolean("is_holiday"), rs.getString("source"))
+        }.list()
+        assertThat(stored).containsExactly(
+            Triple("신정", true, "rest"),
+            Triple("삼일절", true, "national"),
+            Triple("옛 식목일", false, "anniversary"),
+            Triple("제헌절", false, "national"),
+        )
+    }
+
+    @Test
     fun `invalid year is rejected`() {
         assertThat(post("/admin/holidays/sync?year=1899", TOKEN).status).isEqualTo(400)
         assertThat(kasi.calls).isEmpty()
     }
 
-    private fun insert(locdate: Int, name: String) {
+    private fun insert(locdate: Int, name: String, source: String = "rest") {
         jdbc.sql(
-            "INSERT INTO holiday (locdate, seq, date_name, is_holiday, date_kind) VALUES (?, ?, ?, ?, ?)",
-        ).params(locdate, 1, name, true, "01").update()
+            """
+            INSERT INTO holiday (locdate, seq, date_name, is_holiday, date_kind, source)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """.trimIndent(),
+        ).params(locdate, 1, name, false, "01", source).update()
     }
 
     private fun JsonNode.texts(transform: (JsonNode) -> String): List<String> =
@@ -159,6 +210,18 @@ class HolidaySyncEndpointTest(
         const val TOKEN = "test-admin-token"
         const val EMPTY_PAGE =
             """{"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":"","numOfRows":100,"pageNo":1,"totalCount":0}}}"""
+
+        fun item(locdate: Int, name: String, holiday: Boolean): String {
+            val flag = if (holiday) "Y" else "N"
+            return """
+                {"dateKind":"01","dateName":"$name","isHoliday":"$flag","locdate":$locdate,"seq":1}
+            """.trimIndent()
+        }
+
+        fun page(vararg items: String): String =
+            """
+            {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[${items.joinToString(",")}]},"numOfRows":100,"pageNo":1,"totalCount":${items.size}}}}
+            """.trimIndent()
 
         fun holidayJson(year: Int) = """
             {
@@ -194,13 +257,20 @@ class HolidaySyncEndpointTest(
     }
 }
 
-class ScriptedKasi : KasiHolidayApi {
-    val calls = mutableListOf<Int>()
-    var response: (year: Int, month: Int?, pageNo: Int) -> String = { _, _, _ -> "{}" }
+data class KasiCall(
+    val operation: KasiOperation,
+    val year: Int,
+    val month: Int?,
+    val pageNo: Int,
+)
 
-    override fun fetchRestDeInfo(year: Int, month: Int?, pageNo: Int): String {
-        calls += year
-        return response(year, month, pageNo)
+class ScriptedKasi : KasiHolidayApi {
+    val calls = mutableListOf<KasiCall>()
+    var response: (KasiOperation, Int, Int?, Int) -> String = { _, _, _, _ -> "{}" }
+
+    override fun fetch(operation: KasiOperation, year: Int, month: Int?, pageNo: Int): String {
+        calls += KasiCall(operation, year, month, pageNo)
+        return response(operation, year, month, pageNo)
     }
 }
 

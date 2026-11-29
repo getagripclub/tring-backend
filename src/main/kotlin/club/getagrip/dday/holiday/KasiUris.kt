@@ -33,6 +33,24 @@ object KasiUris {
         month: Int?,
         pageNo: Int,
         numOfRows: Int,
+    ): URI = operationUri(
+        operation = KasiOperation.REST,
+        baseUrl = baseUrl,
+        serviceKey = serviceKey,
+        year = year,
+        month = month,
+        pageNo = pageNo,
+        numOfRows = numOfRows,
+    )
+
+    fun operationUri(
+        operation: KasiOperation,
+        baseUrl: String,
+        serviceKey: String,
+        year: Int,
+        month: Int?,
+        pageNo: Int,
+        numOfRows: Int,
     ): URI {
         val encodedKey = encodeQueryComponent(normalizeServiceKey(serviceKey))
         val query = buildString {
@@ -46,7 +64,7 @@ object KasiUris {
             append("&_type=json")
         }
         val base = baseUrl.trim().trimEnd('/')
-        return URI.create("$base/getRestDeInfo?$query")
+        return URI.create("$base/${operation.path}?$query")
     }
 
     private fun encodeQueryComponent(value: String): String =

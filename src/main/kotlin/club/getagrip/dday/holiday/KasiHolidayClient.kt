@@ -8,8 +8,11 @@ import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 
 fun interface KasiHolidayApi {
-    fun fetchRestDeInfo(year: Int, month: Int?, pageNo: Int): String
+    fun fetch(operation: KasiOperation, year: Int, month: Int?, pageNo: Int): String
 }
+
+fun KasiHolidayApi.fetchRestDeInfo(year: Int, month: Int?, pageNo: Int): String =
+    fetch(KasiOperation.REST, year, month, pageNo)
 
 @Component
 @ConditionalOnProperty(
@@ -24,11 +27,12 @@ class KasiHolidayClient(
     private val parser: KasiHolidayParser,
     private val retry: KasiRequestRetry,
 ) : KasiHolidayApi {
-    override fun fetchRestDeInfo(year: Int, month: Int?, pageNo: Int): String =
-        retry.run { fetchOnce(year, month, pageNo) }
+    override fun fetch(operation: KasiOperation, year: Int, month: Int?, pageNo: Int): String =
+        retry.run { fetchOnce(operation, year, month, pageNo) }
 
-    private fun fetchOnce(year: Int, month: Int?, pageNo: Int): String {
-        val uri = KasiUris.restDeInfoUri(
+    private fun fetchOnce(operation: KasiOperation, year: Int, month: Int?, pageNo: Int): String {
+        val uri = KasiUris.operationUri(
+            operation = operation,
             baseUrl = properties.baseUrl,
             serviceKey = properties.serviceKey,
             year = year,

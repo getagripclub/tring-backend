@@ -21,6 +21,45 @@ class KasiUrisTest {
     }
 
     @Test
+    fun `national holidays and anniversaries share the query and use their own paths`() {
+        val rest = KasiUris.operationUri(
+            operation = KasiOperation.REST,
+            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService",
+            serviceKey = "plainKey",
+            year = 2026,
+            month = null,
+            pageNo = 1,
+            numOfRows = 100,
+        )
+        val national = KasiUris.operationUri(
+            operation = KasiOperation.NATIONAL,
+            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/",
+            serviceKey = "plainKey",
+            year = 2026,
+            month = null,
+            pageNo = 1,
+            numOfRows = 100,
+        )
+        val anniversary = KasiUris.operationUri(
+            operation = KasiOperation.ANNIVERSARY,
+            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService",
+            serviceKey = "plainKey",
+            year = 2026,
+            month = 4,
+            pageNo = 2,
+            numOfRows = 100,
+        )
+
+        assertThat(rest.rawPath).endsWith("/getRestDeInfo")
+        assertThat(national.rawPath).endsWith("/getHoliDeInfo")
+        assertThat(national.rawQuery).isEqualTo(rest.rawQuery)
+        assertThat(anniversary.rawPath).endsWith("/getAnniversaryInfo")
+        assertThat(anniversary.rawQuery).isEqualTo(
+            "serviceKey=plainKey&solYear=2026&solMonth=04&numOfRows=100&pageNo=2&_type=json",
+        )
+    }
+
+    @Test
     fun `plain key is encoded once and month can be omitted`() {
         val uri = uri("plainKey", month = null)
 

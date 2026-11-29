@@ -27,18 +27,15 @@ class HolidaySyncService(
                     "year must be between $HOLIDAY_YEAR_MIN and $HOLIDAY_YEAR_MAX",
                 )
             }
-            val holidays = fetchYear(year)
-                .filter { it.locdate / 10000 == year }
-                .associateBy { it.locdate to it.seq }
-                .values
-                .toList()
-            if (holidays.isEmpty()) {
-                log.info("KASI returned no holidays for {}; stored rows were left unchanged", year)
+            val fetched = fetchYear(year).filter { it.locdate / 10000 == year }
+            if (fetched.isEmpty()) {
+                log.info("KASI returned no special days for {}; stored rows were left unchanged", year)
                 return HolidayYearSync(year, HolidaySyncStatus.UNCHANGED, count = 0)
             }
-            repository.replaceYear(year, holidays)
-            log.info("Synced {} Korean public holiday rows for {}", holidays.size, year)
-            HolidayYearSync(year, HolidaySyncStatus.UPDATED, count = holidays.size)
+            val stored = fetched.deduped()
+            repository.replaceYear(year, stored, fetched.map { it.source }.toSet())
+            log.info("Synced {} Korean special days for {}", stored.size, year)
+            HolidayYearSync(year, HolidaySyncStatus.UPDATED, count = stored.size)
         } catch (ex: HolidaySyncDisabledException) {
             throw ex
         } catch (ex: Exception) {
@@ -55,42 +52,43 @@ class HolidaySyncService(
         }
     }
 
-    private fun fetchYear(year: Int): List<KoreanHoliday> {
+    private fun fetchYear(year: Int): List<KoreanHoliday> =
+        KasiOperation.entries.flatMap { operation -> fetchOperation(year, operation) }
+
+    private fun fetchOperation(year: Int, operation: KasiOperation): List<KoreanHoliday> {
         try {
-            val yearly = fetchAllPages(year, null)
+            val yearly = fetchAllPages(operation, year, null)
             if (yearly.isNotEmpty()) {
                 return yearly
             }
-            log.info("KASI returned no holidays for {} without solMonth", year)
+            log.info("KASI {} returned no rows for {} without solMonth", operation.path, year)
             return emptyList()
         } catch (ex: KasiApiException) {
             if (!isRejectedYearQuery(ex)) {
                 throw ex
             }
             log.warn(
-                "KASI getRestDeInfo rejected a year-only query for {}: {}",
+                "KASI {} rejected a year-only query for {}: {}",
+                operation.path,
                 year,
                 ex.message,
             )
-            return fetchByMonth(year)
+            return (1..12).flatMap { month -> fetchAllPages(operation, year, month) }
         }
     }
 
-    private fun fetchByMonth(year: Int): List<KoreanHoliday> =
-        (1..12).flatMap { month -> fetchAllPages(year, month) }
-
-    private fun fetchAllPages(year: Int, month: Int?): List<KoreanHoliday> {
+    private fun fetchAllPages(operation: KasiOperation, year: Int, month: Int?): List<KoreanHoliday> {
         val items = mutableListOf<KoreanHoliday>()
         var page = 1
         while (page <= MAX_PAGES) {
-            val parsed = parser.parse(api.fetchRestDeInfo(year, month, page))
-            items += parsed.items
+            val parsed = parser.parse(api.fetch(operation, year, month, page))
+            items += parsed.items.map { it.copy(source = operation.source) }
             if (parsed.items.isEmpty() || items.size >= parsed.totalCount) {
                 return items
             }
             page += 1
         }
-        throw KasiApiException("KASI holiday response for $year exceeded $MAX_PAGES pages")
+        throw KasiApiException("KASI ${operation.path} response for $year exceeded $MAX_PAGES pages")
     }
 
     private fun isRejectedYearQuery(ex: KasiApiException): Boolean {

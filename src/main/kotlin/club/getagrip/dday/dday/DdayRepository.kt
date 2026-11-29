@@ -74,6 +74,22 @@ class DdayRepository(
             .list()
     }
 
+    fun listOwnedBetween(userId: UUID, from: LocalDate, to: LocalDate): List<StoredDday> =
+        jdbc.sql(
+            """
+            SELECT id, user_id, name, target_date, created_at, updated_at
+            FROM dday
+            WHERE user_id = :userId
+              AND target_date BETWEEN :from AND :to
+            ORDER BY target_date ASC, created_at ASC, id ASC
+            """.trimIndent(),
+        )
+            .param("userId", userId)
+            .param("from", from)
+            .param("to", to)
+            .query { rs, _ -> rs.toDday() }
+            .list()
+
     fun update(dday: StoredDday): Boolean {
         val rows = jdbc.sql(
             """

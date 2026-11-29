@@ -22,6 +22,24 @@ class KasiHolidayClientTest {
     }
 
     @Test
+    fun `each catalog is requested on its own path`() {
+        val expectedQuery = "serviceKey=test-key&solYear=2026&numOfRows=100&pageNo=1&_type=json"
+        for (operation in KasiOperation.entries) {
+            val builder = RestClient.builder()
+            val server = MockRestServiceServer.bindTo(builder).build()
+            server.expect(RequestMatcher { request ->
+                assertThat(request.uri.path).endsWith("/${operation.path}")
+                assertThat(request.uri.rawQuery).isEqualTo(expectedQuery)
+            }).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
+
+            val body = client(builder, properties()).fetch(operation, 2026, null, 1)
+
+            assertThat(body).isEqualTo("{}")
+            server.verify()
+        }
+    }
+
+    @Test
     fun `decoded service key is encoded once`() {
         assertQuery("abc+def=", "serviceKey=abc%2Bdef%3D&solYear=2026&numOfRows=100&pageNo=1&_type=json")
     }

@@ -78,6 +78,38 @@ class HolidayEndpointTest(
     }
 
     @Test
+    fun `rest days stay on the public list and other catalogs are left in place`() {
+        repository.replaceYear(
+            2026,
+            listOf(
+                KoreanHoliday(20260101, 1, "신정", true, "01", SpecialDaySource.REST),
+                KoreanHoliday(20260717, 1, "제헌절", false, "01", SpecialDaySource.NATIONAL),
+                KoreanHoliday(20260405, 1, "식목일", false, "02", SpecialDaySource.ANNIVERSARY),
+            ),
+        )
+
+        val listed = mapper.readTree(get("/holidays?year=2026").body)
+        assertThat(listed.size()).isEqualTo(1)
+        assertThat(listed.get(0).path("name").asString()).isEqualTo("신정")
+        assertThat(listed.get(0).path("isHoliday").asBoolean()).isTrue()
+        assertThat(listed.get(0).has("kind")).isFalse()
+        assertThat(repository.findAll(2026, null).map { it.dateName })
+            .containsExactly("신정", "식목일", "제헌절")
+
+        repository.replaceYear(
+            2026,
+            listOf(KoreanHoliday(20260924, 1, "추석", true, "01")),
+        )
+
+        assertThat(repository.findAll(2026, null).map { it.dateName })
+            .containsExactly("식목일", "제헌절", "추석")
+        val after = mapper.readTree(get("/holidays?year=2026").body)
+        assertThat(after.size()).isEqualTo(1)
+        assertThat(after.get(0).path("name").asString()).isEqualTo("추석")
+        assertThat(after.get(0).path("isHoliday").asBoolean()).isTrue()
+    }
+
+    @Test
     fun `empty year is an empty array`() {
         val response = get("/holidays?year=2024")
 

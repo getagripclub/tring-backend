@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -45,7 +44,7 @@ class HolidayController(
     private val syncService: HolidaySyncService,
 ) {
     @GetMapping("/holidays")
-    @Operation(summary = "List Korean public holidays stored for a year")
+    @Operation(summary = "List Korean public rest days stored for a year")
     fun list(
         @RequestParam year: Int,
         @RequestParam(required = false) month: Int?,
@@ -93,7 +92,7 @@ private fun HolidayYearSync.toResponse(): HolidayYearSyncResponse =
 
 private fun KoreanHoliday.toResponse(): HolidayResponse =
     HolidayResponse(
-        date = LocalDate.parse(locdate.toString(), DateTimeFormatter.BASIC_ISO_DATE),
+        date = observedOn(),
         name = dateName,
         isHoliday = isHoliday,
     )
