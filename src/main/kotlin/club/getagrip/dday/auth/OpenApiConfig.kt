@@ -20,7 +20,7 @@ class OpenApiConfig {
                     .scheme("bearer")
                     .bearerFormat("JWT")
                     .description(
-                        "User access JWT from /auth/login or /auth/signup. " +
+                        "User access JWT from POST /auth/oauth/{provider}. " +
                             "Admin routes use the same header with ADMIN_API_TOKEN.",
                     ),
             )
@@ -30,7 +30,8 @@ class OpenApiConfig {
                     .title("dday")
                     .version("0.0.1")
                     .description(
-                        "D-Day countdown API. Personal D-Days, monthly schedules, and the current user use an access JWT. " +
+                        "D-Day countdown API. Sign in with Google, Naver, Kakao, or Apple via POST /auth/oauth/{provider}. " +
+                            "Personal D-Days, monthly schedules, and the current user use an access JWT. " +
                             "Admin routes use ADMIN_API_TOKEN.",
                     ),
             )

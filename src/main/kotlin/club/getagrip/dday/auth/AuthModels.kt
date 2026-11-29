@@ -1,28 +1,38 @@
 package club.getagrip.dday.auth
 
-import jakarta.validation.constraints.Email
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
 
-data class SignupRequest(
-    @field:NotBlank(message = "is required")
-    @field:Email(message = "must be a valid email address")
-    @field:Size(max = 320, message = "must be at most 320 characters")
-    val email: String = "",
-    @field:NotBlank(message = "is required")
-    @field:Size(min = 8, max = 72, message = "must be between 8 and 72 characters")
-    val password: String = "",
+@Schema(
+    description =
+        "Provider token exchange. token is an id_token for Google and Apple, " +
+            "and an access_token for Kakao and Naver.",
 )
-
-data class LoginRequest(
+data class OAuthLoginRequest(
     @field:NotBlank(message = "is required")
-    @field:Size(max = 320, message = "must be at most 320 characters")
-    val email: String = "",
-    @field:NotBlank(message = "is required")
-    @field:Size(max = 72, message = "must be at most 72 characters")
-    val password: String = "",
+    @field:Size(max = OAUTH_TOKEN_MAX_LENGTH, message = "is invalid")
+    @field:Schema(
+        description = "Google or Apple id_token, or Kakao or Naver access_token.",
+        example = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signature",
+    )
+    val token: String = "",
+    @field:Size(max = OAUTH_NONCE_MAX_LENGTH, message = "is invalid")
+    @field:Schema(
+        description =
+            "Apple only. Matches the id_token nonce claim, or the claim is the lowercase hex " +
+                "SHA-256 or unpadded base64url SHA-256 of this value.",
+        nullable = true,
+    )
+    val nonce: String? = null,
+    @field:Size(max = OAUTH_NAME_MAX_LENGTH, message = "must be at most 100 characters")
+    @field:Schema(
+        description = "Apple only. Stored as the nickname when the user is created.",
+        nullable = true,
+    )
+    val name: String? = null,
 )
 
 data class RefreshTokenRequest(
@@ -33,7 +43,8 @@ data class RefreshTokenRequest(
 
 data class UserResponse(
     val id: UUID,
-    val email: String,
+    val email: String?,
+    val nickname: String?,
     val createdAt: Instant,
 )
 

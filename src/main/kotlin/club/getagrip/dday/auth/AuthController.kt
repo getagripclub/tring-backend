@@ -1,12 +1,17 @@
 package club.getagrip.dday.auth
 
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
@@ -16,17 +21,43 @@ import org.springframework.web.bind.annotation.RestController
 class AuthController(
     private val authService: AuthService,
 ) {
-    @PostMapping("/auth/signup")
-    @Operation(summary = "Create an account and start a session")
-    fun signup(
-        @Valid @RequestBody request: SignupRequest,
-    ): ResponseEntity<TokenResponse> = ResponseEntity.status(HttpStatus.CREATED).body(authService.signup(request.email, request.password))
-
-    @PostMapping("/auth/login")
-    @Operation(summary = "Start a session with email and password")
-    fun login(
-        @Valid @RequestBody request: LoginRequest,
-    ): TokenResponse = authService.login(request.email, request.password)
+    @PostMapping("/auth/oauth/{provider}")
+    @Operation(
+        summary = "Exchange a provider token for a session",
+        description =
+            "provider is google, naver, kakao, or apple. " +
+                "Google and Apple: token is an id_token. The signature is checked against the provider JWKS, " +
+                "and iss, aud (a configured client id), and exp are checked. " +
+                "Kakao: token is an access_token for https://kapi.kakao.com/v2/user/me. " +
+                "Naver: token is an access_token for https://openapi.naver.com/v1/nid/me. " +
+                "The user is found or created by the provider and provider user id. " +
+                "Apple may send nonce and name. name is stored as the nickname only on the first login. " +
+                "A provider with no configured client ids responds 503.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "Session started. A new user is created on the first login."),
+            ApiResponse(responseCode = "400", description = "Unsupported provider or invalid body."),
+            ApiResponse(responseCode = "401", description = "Provider token is invalid."),
+            ApiResponse(
+                responseCode = "503",
+                description = "Provider is not configured, or the provider could not be reached.",
+            ),
+        ],
+    )
+    fun oauth(
+        @Parameter(
+            description = "OAuth provider. One of google, naver, kakao, or apple. Matching is case-insensitive.",
+            schema = Schema(allowableValues = ["google", "naver", "kakao", "apple"]),
+        )
+        @PathVariable provider: String,
+        @Valid @RequestBody request: OAuthLoginRequest,
+    ): TokenResponse {
+        val resolved =
+            OAuthProvider.fromPath(provider)
+                ?: throw AuthRejectedException(HttpStatus.BAD_REQUEST, "Unsupported OAuth provider")
+        return authService.loginWithProvider(resolved, request)
+    }
 
     @PostMapping("/auth/refresh")
     @Operation(summary = "Rotate the refresh token and issue a new access token")

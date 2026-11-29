@@ -1,0 +1,43 @@
+package club.getagrip.dday.auth
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.web.client.RestClient
+import java.net.http.HttpClient
+import java.time.Duration
+
+@Configuration
+class OAuthConfig {
+    @Bean
+    @ConditionalOnProperty(
+        prefix = "dday.auth.oauth",
+        name = ["verifier"],
+        havingValue = "remote",
+        matchIfMissing = true,
+    )
+    fun oauthIdentityVerifier(): OAuthIdentityVerifier {
+        val http = oauthRestClient()
+        return RemoteOAuthIdentityVerifier(
+            idTokens = IdTokenVerifier(HttpJwksKeySource(http)),
+            profiles = OAuthProfileClient(http),
+        )
+    }
+
+    private fun oauthRestClient(): RestClient {
+        val httpClient =
+            HttpClient
+                .newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .build()
+        val requestFactory = JdkClientHttpRequestFactory(httpClient)
+        requestFactory.setReadTimeout(READ_TIMEOUT)
+        return RestClient.builder().requestFactory(requestFactory).build()
+    }
+
+    private companion object {
+        val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(3)
+        val READ_TIMEOUT: Duration = Duration.ofSeconds(5)
+    }
+}

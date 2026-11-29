@@ -1,11 +1,13 @@
 package club.getagrip.dday.auth
 
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -30,29 +32,34 @@ class AuthEndpointTest(
     fun clear() {
         jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
+        jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
     }
 
     @Test
-    fun `signup and login return a session and the current user`() {
-        val email = email()
-        val created = http.post("/auth/signup", account(email, PASSWORD))
-        assertThat(created.status).isEqualTo(201)
+    fun `a new provider account creates a user and a session`() {
+        val subject = "google-${UUID.randomUUID()}"
+        val created = http.post("/auth/oauth/google", oauthLoginJson(subject, "Person@Example.com", "Ada"))
+        assertThat(created.status).isEqualTo(200)
         assertThat(created.setCookie).isNull()
-        assertThat(created.body).doesNotContain(PASSWORD)
-        val signup = mapper.readTree(created.body)
-        assertThat(signup.path("tokenType").asString()).isEqualTo("Bearer")
-        assertThat(signup.path("expiresIn").asLong()).isEqualTo(1800)
-        assertThat(signup.path("user").path("email").asString()).isEqualTo(email)
-        assertThat(signup.path("accessToken").asString().split('.')).hasSize(3)
-        Instant.parse(signup.path("user").path("createdAt").asString())
+        assertThat(created.body).doesNotContain("password")
+        val session = mapper.readTree(created.body)
+        assertThat(session.path("tokenType").asString()).isEqualTo("Bearer")
+        assertThat(session.path("expiresIn").asLong()).isEqualTo(1800)
+        assertThat(session.path("user").path("email").asString()).isEqualTo("person@example.com")
+        assertThat(session.path("user").path("nickname").asString()).isEqualTo("Ada")
+        assertThat(session.path("accessToken").asString().split('.')).hasSize(3)
+        Instant.parse(session.path("user").path("createdAt").asString())
 
-        val passwordHash = jdbc.sql("SELECT password_hash FROM app_user").query(String::class.java).single()
-        assertThat(passwordHash).startsWith("$2")
-        assertThat(passwordHash).isNotEqualTo(PASSWORD)
+        val stored =
+            jdbc
+                .sql("SELECT provider, provider_user_id FROM social_account")
+                .query { rs, _ -> rs.getString("provider") to rs.getString("provider_user_id") }
+                .single()
+        assertThat(stored).isEqualTo("google" to subject)
         val storedHash = jdbc.sql("SELECT token_hash FROM refresh_token").query(String::class.java).single()
         assertThat(storedHash).hasSize(64)
-        assertThat(storedHash).isNotEqualTo(signup.path("refreshToken").asString())
+        assertThat(storedHash).isNotEqualTo(session.path("refreshToken").asString())
         val expiresAt =
             Instant.ofEpochMilli(
                 jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
@@ -60,85 +67,166 @@ class AuthEndpointTest(
         val expected = Instant.now().plus(Duration.ofDays(14))
         assertThat(expiresAt).isBetween(expected.minus(Duration.ofMinutes(2)), expected.plus(Duration.ofMinutes(2)))
 
-        val me = http.get("/users/me", signup.path("accessToken").asString())
+        val me = http.get("/users/me", session.path("accessToken").asString())
         assertThat(me.status).isEqualTo(200)
-        assertThat(mapper.readTree(me.body).path("email").asString()).isEqualTo(email)
-        assertThat(mapper.readTree(me.body).path("id").asString())
-            .isEqualTo(signup.path("user").path("id").asString())
-
-        val loggedIn = mapper.readTree(http.post("/auth/login", account(email, PASSWORD)).body)
-        assertThat(loggedIn.path("user").path("id").asString())
-            .isEqualTo(signup.path("user").path("id").asString())
-        assertThat(loggedIn.path("refreshToken").asString())
-            .isNotEqualTo(signup.path("refreshToken").asString())
+        val profile = mapper.readTree(me.body)
+        assertThat(profile.path("email").asString()).isEqualTo("person@example.com")
+        assertThat(profile.path("nickname").asString()).isEqualTo("Ada")
+        assertThat(profile.path("id").asString()).isEqualTo(session.path("user").path("id").asString())
+        assertThat(userColumns()).doesNotContain("password_hash").contains("nickname", "email")
     }
 
     @Test
-    fun `email is stored in lowercase and cannot be registered twice`() {
-        val created = http.post("/auth/signup", account("Person@Example.com", PASSWORD))
-        assertThat(created.status).isEqualTo(201)
+    fun `the same provider account returns the existing user`() {
+        val subject = "google-${UUID.randomUUID()}"
+        val created = session("google", subject, "first@example.com", "Old")
+        val again = session("google", subject, "Second@Example.com", "New")
+
+        assertThat(again.userId).isEqualTo(created.userId)
+        assertThat(again.refresh).isNotEqualTo(created.refresh)
+        assertThat(again.email).isEqualTo("second@example.com")
+        assertThat(again.nickname).isEqualTo("New")
+        assertThat(count("app_user")).isEqualTo(1)
+        assertThat(count("social_account")).isEqualTo(1)
+        assertThat(count("refresh_token")).isEqualTo(2)
+
+        val otherProvider = session("kakao", subject, "second@example.com", "Kakao")
+        assertThat(otherProvider.userId).isNotEqualTo(created.userId)
+        assertThat(count("app_user")).isEqualTo(2)
+    }
+
+    @Test
+    fun `apple name is stored only on the first login`() {
+        val subject = "apple-${UUID.randomUUID()}"
+        val created =
+            http.post(
+                "/auth/oauth/APPLE",
+                oauthLoginJson(subject, email = null, name = "홍길동"),
+            )
+        assertThat(created.status).isEqualTo(200)
+        val first = mapper.readTree(created.body)
+        assertThat(first.path("user").path("nickname").asString()).isEqualTo("홍길동")
+        assertThat(first.path("user").path("email").isNull).isTrue()
+
+        val again =
+            http.post(
+                "/auth/oauth/apple",
+                oauthLoginJson(subject, email = "Ada@Apple.com", name = "Someone Else"),
+            )
+        assertThat(again.status).isEqualTo(200)
+        val second = mapper.readTree(again.body)
+        assertThat(second.path("user").path("id").asString()).isEqualTo(first.path("user").path("id").asString())
+        assertThat(second.path("user").path("nickname").asString()).isEqualTo("홍길동")
+        assertThat(second.path("user").path("email").asString()).isEqualTo("ada@apple.com")
+        assertThat(count("app_user")).isEqualTo(1)
+    }
+
+    @Test
+    fun `an invalid provider token is rejected`() {
+        val invalid = http.post("/auth/oauth/google", """{"token":"invalid"}""")
+        val unavailable = http.post("/auth/oauth/naver", """{"token":"unavailable"}""")
+        val missing = http.post("/auth/oauth/kakao", "{}")
+        val blank = http.post("/auth/oauth/kakao", """{"token":"  "}""")
+        val badEmail = http.post("/auth/oauth/google", oauthLoginJson("user-1", "not-an-email", "Nick"))
+
+        assertThat(invalid.status).isEqualTo(401)
+        assertThat(invalid.body).isEqualTo("""{"error":"OAuth token is invalid"}""")
+        assertThat(unavailable.status).isEqualTo(503)
+        assertThat(unavailable.body).contains("Naver sign-in is unavailable")
+        assertThat(missing.status).isEqualTo(400)
+        assertThat(missing.body).contains("token is required")
+        assertThat(blank.status).isEqualTo(400)
+        assertThat(badEmail.status).isEqualTo(200)
+        assertThat(
+            mapper
+                .readTree(badEmail.body)
+                .path("user")
+                .path("email")
+                .isNull,
+        ).isTrue()
+        assertThat(
+            mapper
+                .readTree(badEmail.body)
+                .path("user")
+                .path("nickname")
+                .asString(),
+        ).isEqualTo("Nick")
+        assertThat(count("app_user")).isEqualTo(1)
+    }
+
+    @Test
+    fun `an unsupported provider is rejected`() {
+        val facebook = http.post("/auth/oauth/facebook", oauthLoginJson("user-1", "a@example.com"))
+        val blankProvider = http.post("/auth/oauth/password", oauthLoginJson("user-1"))
+        assertThat(facebook.status).isEqualTo(400)
+        assertThat(facebook.body).isEqualTo("""{"error":"Unsupported OAuth provider"}""")
+        assertThat(blankProvider.status).isEqualTo(400)
+        assertThat(blankProvider.body).isEqualTo(facebook.body)
+        assertThat(count("app_user")).isZero()
+    }
+
+    @Test
+    fun `password signup and login are not available`() {
+        val body = """{"email":"person@example.com","password":"correct-horse"}"""
+        assertThat(http.post("/auth/signup", body).status).isEqualTo(404)
+        assertThat(http.post("/auth/login", body).status).isEqualTo(404)
+
+        val userId = UUID.fromString(session().userId)
+        assertThatThrownBy {
+            jdbc
+                .sql(
+                    """
+                    INSERT INTO social_account (id, user_id, provider, provider_user_id, created_at, updated_at)
+                    VALUES (:id, :userId, 'password', 'x', 0, 0)
+                    """.trimIndent(),
+                ).param("id", UUID.randomUUID())
+                .param("userId", userId)
+                .update()
+        }.isInstanceOf(DataAccessException::class.java)
+    }
+
+    @Test
+    fun `a long provider nickname is stored within the column`() {
+        val nickname = "n".repeat(150)
+        val created = http.post("/auth/oauth/kakao", oauthLoginJson("kakao-user", "a@example.com", nickname))
+        assertThat(created.status).isEqualTo(200)
         assertThat(
             mapper
                 .readTree(created.body)
                 .path("user")
-                .path("email")
+                .path("nickname")
                 .asString(),
-        ).isEqualTo("person@example.com")
-
-        val duplicate = http.post("/auth/signup", account("PERSON@example.com", PASSWORD))
-        assertThat(duplicate.status).isEqualTo(409)
-        assertThat(duplicate.body).contains("already registered")
-        assertThat(count("app_user")).isEqualTo(1)
-
-        val loggedIn = http.post("/auth/login", account("person@example.com", PASSWORD))
-        assertThat(loggedIn.status).isEqualTo(200)
-    }
-
-    @Test
-    fun `invalid signup and login are rejected`() {
-        assertThat(http.post("/auth/signup", account("not-an-email", PASSWORD)).status).isEqualTo(400)
-        assertThat(http.post("/auth/signup", account(email(), "short")).status).isEqualTo(400)
-        assertThat(http.post("/auth/login", "{}").status).isEqualTo(400)
-        assertThat(count("app_user")).isZero()
-
-        val email = email()
-        http.post("/auth/signup", account(email, PASSWORD))
-        val wrongPassword = http.post("/auth/login", account(email, "wrong-password"))
-        val unknown = http.post("/auth/login", account(email(), PASSWORD))
-        assertThat(wrongPassword.status).isEqualTo(401)
-        assertThat(unknown.status).isEqualTo(401)
-        assertThat(wrongPassword.body).isEqualTo(unknown.body)
-        assertThat(wrongPassword.body).contains("Invalid email or password")
+        ).hasSize(100)
     }
 
     @Test
     fun `refresh rotates and reuse revokes only that family`() {
-        val email = email()
-        val first = session(http.post("/auth/signup", account(email, PASSWORD)))
-        val second = session(http.post("/auth/login", account(email, PASSWORD)))
+        val subject = "user-${UUID.randomUUID()}"
+        val first = session("google", subject)
+        val second = session("google", subject)
 
-        val rotated = session(http.post("/auth/refresh", token(first.refresh)))
+        val rotated = open(http.post("/auth/refresh", token(first.refresh)))
         assertThat(rotated.refresh).isNotEqualTo(first.refresh)
         assertThat(rotated.access).isNotEqualTo(first.access)
         assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
 
-        val next = session(http.post("/auth/refresh", token(rotated.refresh)))
+        val next = open(http.post("/auth/refresh", token(rotated.refresh)))
         val reused = http.post("/auth/refresh", token(first.refresh))
         assertThat(reused.status).isEqualTo(401)
         assertThat(reused.body).contains("Refresh token is invalid")
         assertThat(http.post("/auth/refresh", token(next.refresh)).status).isEqualTo(401)
         assertThat(http.get("/users/me", next.access).status).isEqualTo(200)
 
-        val otherFamily = session(http.post("/auth/refresh", token(second.refresh)))
+        val otherFamily = open(http.post("/auth/refresh", token(second.refresh)))
         assertThat(http.get("/users/me", otherFamily.access).status).isEqualTo(200)
         assertThat(countWhere("revoked_at IS NOT NULL")).isEqualTo(count("refresh_token") - 1)
     }
 
     @Test
     fun `logout deletes the refresh token and does not blacklist the access token`() {
-        val email = email()
-        val first = session(http.post("/auth/signup", account(email, PASSWORD)))
-        val second = session(http.post("/auth/login", account(email, PASSWORD)))
+        val subject = "user-${UUID.randomUUID()}"
+        val first = session("naver", subject)
+        val second = session("naver", subject)
 
         val loggedOut = http.post("/auth/logout", token(first.refresh))
         assertThat(loggedOut.status).isEqualTo(204)
@@ -148,7 +236,7 @@ class AuthEndpointTest(
         assertThat(http.post("/auth/logout", token(first.refresh)).status).isEqualTo(204)
         assertThat(http.post("/auth/logout", """{"refreshToken":"not-a-stored-token"}""").status).isEqualTo(204)
 
-        val stillThere = session(http.post("/auth/refresh", token(second.refresh)))
+        val stillThere = open(http.post("/auth/refresh", token(second.refresh)))
         assertThat(http.get("/users/me", stillThere.access).status).isEqualTo(200)
         assertThat(http.post("/auth/logout", """{"refreshToken":""}""").status).isEqualTo(400)
     }
@@ -164,7 +252,7 @@ class AuthEndpointTest(
         assertThat(garbage.status).isEqualTo(401)
         assertThat(garbage.body).contains("Authentication is required")
 
-        val created = session(http.post("/auth/signup", account(email(), PASSWORD)))
+        val created = session()
         val parts = created.access.split('.')
         val tampered = parts[2].replaceFirstChar { if (it == 'A') 'B' else 'A' }
         assertThat(http.get("/users/me", "${parts[0]}.${parts[1]}.$tampered").status).isEqualTo(401)
@@ -195,17 +283,17 @@ class AuthEndpointTest(
         assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
     }
 
-    private fun account(
-        email: String,
-        password: String,
-    ): String = """{"email":"$email","password":"$password"}"""
-
     private fun token(refresh: String): String = """{"refreshToken":"$refresh"}"""
 
-    private fun email(): String = "user-${UUID.randomUUID()}@example.com"
+    private fun session(
+        provider: String = "google",
+        subject: String = UUID.randomUUID().toString(),
+        email: String? = "$subject@example.com",
+        nickname: String? = null,
+    ): Session = open(http.post("/auth/oauth/$provider", oauthLoginJson(subject, email, nickname)))
 
-    private fun session(result: HttpResult): Session {
-        assertThat(result.status).isIn(200, 201)
+    private fun open(result: HttpResult): Session {
+        assertThat(result.status).isEqualTo(200)
         return Session(mapper.readTree(result.body))
     }
 
@@ -214,14 +302,46 @@ class AuthEndpointTest(
     private fun countWhere(where: String): Long =
         jdbc.sql("SELECT COUNT(*) FROM refresh_token WHERE $where").query(Long::class.java).single()
 
+    private fun userColumns(): List<String> =
+        jdbc
+            .sql(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE LOWER(table_name) = 'app_user'
+                """.trimIndent(),
+            ).query(String::class.java)
+            .list()
+            .map { column -> column?.lowercase() ?: "" }
+
     private class Session(
         node: JsonNode,
     ) {
         val access: String = node.path("accessToken").asString()
         val refresh: String = node.path("refreshToken").asString()
+        val userId: String = node.path("user").path("id").asString()
+        val email: String = node.path("user").path("email").asString()
+        val nickname: String = node.path("user").path("nickname").asString()
     }
+}
 
-    private companion object {
-        const val PASSWORD = "correct-horse"
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = ["dday.auth.oauth.google-client-ids="],
+)
+class OAuthUnconfiguredProviderTest {
+    @field:LocalServerPort
+    var port: Int = 0
+
+    private val http: AuthHttp by lazy { AuthHttp(port) }
+
+    @Test
+    fun `a provider without client ids is unavailable`() {
+        val google = http.post("/auth/oauth/google", oauthLoginJson("google-user", "a@example.com"))
+        assertThat(google.status).isEqualTo(503)
+        assertThat(google.body).isEqualTo("""{"error":"Google sign-in is not configured"}""")
+
+        val naver = http.post("/auth/oauth/naver", oauthLoginJson("naver-user", "a@example.com"))
+        assertThat(naver.status).isEqualTo(200)
     }
 }

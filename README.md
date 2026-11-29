@@ -58,15 +58,37 @@ Each operation is called for the whole year first, without `solMonth`. If that c
 
 ## Accounts
 
-Mobile clients sign up and log in with email and password. Passwords are stored as BCrypt hashes. A successful signup or login starts a session.
+Clients sign in only with Google, Naver, Kakao, or Apple. There is no email and password signup or login. The client gets a token from the provider and exchanges it here. The first successful exchange for a `(provider, provider user id)` pair creates the user. A later exchange for that pair starts another session for the same user.
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/auth/signup` | Public | Create an account and a session |
-| `POST` | `/auth/login` | Public | Start a session |
+| `POST` | `/auth/oauth/{provider}` | Public | Exchange a provider token for a session |
 | `POST` | `/auth/refresh` | Refresh token in the JSON body | Rotate the refresh token and issue a new access token |
 | `POST` | `/auth/logout` | Refresh token in the JSON body | Delete that refresh token |
 | `GET` | `/users/me` | `Authorization: Bearer` access JWT | Current user |
+
+`provider` is `google`, `naver`, `kakao`, or `apple`, matched without case sensitivity. Any other value is `400` with `{"error":"Unsupported OAuth provider"}`.
+
+```json
+{"token":"<provider token>","nonce":"<optional Apple nonce>","name":"<optional Apple name>"}
+```
+
+`token` is an OpenID Connect `id_token` for Google and Apple, and an OAuth `access_token` for Kakao and Naver.
+
+Google and Apple `id_token` checks:
+
+- The signature is RS256 and is verified against the provider JWKS. Google keys come from `https://www.googleapis.com/oauth2/v3/certs`. Apple keys come from `https://appleid.apple.com/auth/keys`. Keys are cached for one hour, and fetched again once when the token's `kid` is missing from the cache.
+- `iss` is `https://accounts.google.com` or `accounts.google.com` for Google, and `https://appleid.apple.com` for Apple.
+- `aud` contains one of that provider's configured client ids.
+- `exp` is still valid, with 60 seconds of clock skew. When `nbf` or `iat` is present, it cannot be more than 60 seconds in the future.
+
+Apple `nonce` is optional. When it is sent, it must equal the `nonce` claim, or the claim must be the lowercase hex SHA-256 of this value, or the unpadded base64url SHA-256 of this value. Sign in with Apple puts the hex SHA-256 in the token when the client sets a hashed nonce. `name` is stored as `nickname` only when the user is created. Later logins keep the nickname already stored.
+
+Kakao reads the profile from `https://kapi.kakao.com/v2/user/me` with `Authorization: Bearer` set to the access token. Naver reads it from `https://openapi.naver.com/v1/nid/me` the same way. An email the provider marks invalid or unverified is not stored. A bad or rejected token is `401` with `{"error":"OAuth token is invalid"}`. If the provider cannot be reached, the response is `503`.
+
+Email and nickname are profile fields. Email is stored in lowercase and may be null. The same email from two providers is two users. A provider nickname longer than 100 characters is truncated. A provider whose client id list is empty responds `503` with `{"error":"<Provider> sign-in is not configured"}`. Client secrets are not used and must not be committed.
+
+The response is `200` and contains `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (access token lifetime in seconds), and `user` (`id`, `email`, `nickname`, `createdAt`). `POST /auth/signup` and `POST /auth/login` are not served.
 
 `GET /holidays`, `GET /ping`, and `GET /actuator/health` stay public. `POST /admin/**` still uses `ADMIN_API_TOKEN`.
 
@@ -175,6 +197,10 @@ D-Days are only the caller's rows whose `date` falls in the month, including the
 | `API_DOCS_ENABLED` | `false` | `true`는 Scalar(`/docs`)와 OpenAPI(`/v3/api-docs`)를 켭니다. `local`이 아닐 때 `API_DOCS_USERNAME`과 `API_DOCS_PASSWORD`가 둘 다 없으면 기동하지 않습니다. |
 | `API_DOCS_USERNAME` | none | 문서 UI와 OpenAPI 스펙의 HTTP Basic 사용자 이름입니다. |
 | `API_DOCS_PASSWORD` | none | 문서용 HTTP Basic 비밀번호입니다. 커밋하지 않습니다. 기동 시 BCrypt 해시로만 보관하며, 최대 72바이트입니다. |
+| `OAUTH_GOOGLE_CLIENT_IDS` | none | Comma-separated Google OAuth client ids. The `id_token` `aud` must contain one. Google sign-in stays disabled until this is set. |
+| `OAUTH_APPLE_CLIENT_IDS` | none | Comma-separated Apple bundle ids or Services ids. The `id_token` `aud` must contain one. Apple sign-in stays disabled until this is set. |
+| `OAUTH_KAKAO_CLIENT_IDS` | none | Comma-separated Kakao REST API keys. Kakao sign-in stays disabled until this is set. The key is not sent to Kakao; the access token is. |
+| `OAUTH_NAVER_CLIENT_IDS` | none | Comma-separated Naver client ids. Naver sign-in stays disabled until this is set. The id is not sent to Naver; the access token is. | |
 
 When `JWT_SECRET` is unset, any profile other than `prod` generates an ephemeral 32-byte key and logs a warning. Tokens from that process stop verifying after a restart. The `prod` profile refuses to start without `JWT_SECRET`. A secret shorter than 32 bytes also refuses to start, in every profile. `JWT_ACCESS_TTL` and `JWT_REFRESH_TTL` must be at least one second.
 
@@ -182,10 +208,14 @@ When `JWT_SECRET` is unset, any profile other than `prod` generates an ephemeral
 export JWT_SECRET="$(openssl rand -base64 32)"
 export JWT_ACCESS_TTL=30m
 export JWT_REFRESH_TTL=14d
+export OAUTH_GOOGLE_CLIENT_IDS='google-web-client-id,google-ios-client-id'
+export OAUTH_APPLE_CLIENT_IDS='club.getagrip.dday'
+export OAUTH_KAKAO_CLIENT_IDS='kakao-rest-api-key'
+export OAUTH_NAVER_CLIENT_IDS='naver-client-id'
 ./gradlew bootRun
 ```
 
-Signup body: `{"email":"person@example.com","password":"a-long-password"}`. The response contains `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (access token lifetime in seconds), and `user` (`id`, `email`, `createdAt`). Login and refresh use the same shape. Refresh and logout send `{"refreshToken":"..."}`. Logout responds `204` even when the token is already gone. Passwords are 8 to 72 characters. Email is stored in lowercase. A duplicate email is `409`. A wrong login is `401` with `{"error":"..."}`. Missing authentication on a protected route is `401` JSON, and a forbidden authenticated request is `403` JSON.
+Do not put real client secrets in the environment or in the repository. These variables are client ids only. Refresh and logout send `{"refreshToken":"..."}`. Logout responds `204` even when the token is already gone. Missing authentication on a protected route is `401` JSON, and a forbidden authenticated request is `403` JSON.
 
 ### API 문서
 

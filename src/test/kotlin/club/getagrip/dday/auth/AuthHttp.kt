@@ -4,6 +4,26 @@ import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.web.client.RestClient
 
+internal fun oauthLoginJson(
+    subject: String,
+    email: String? = null,
+    nickname: String? = null,
+    nonce: String? = null,
+    name: String? = null,
+): String {
+    val token = listOf(subject, email.orEmpty(), nickname.orEmpty()).joinToString("|")
+    val fields = mutableListOf("\"token\":\"${jsonEscape(token)}\"")
+    if (nonce != null) {
+        fields += "\"nonce\":\"${jsonEscape(nonce)}\""
+    }
+    if (name != null) {
+        fields += "\"name\":\"${jsonEscape(name)}\""
+    }
+    return "{${fields.joinToString(",")}}"
+}
+
+private fun jsonEscape(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
+
 internal data class HttpResult(
     val status: Int,
     val body: String,

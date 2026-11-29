@@ -2,6 +2,7 @@ package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
+import club.getagrip.dday.auth.oauthLoginJson
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -28,13 +29,14 @@ class DdayPagingTest(
     fun clear() {
         jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
+        jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
     }
 
     @Test
     fun `pages through the callers ddays and caps the page size`() {
-        val user = signup()
-        val other = signup()
+        val user = signIn()
+        val other = signIn()
         repeat(25) { index ->
             insert(
                 userId = user.id,
@@ -121,7 +123,7 @@ class DdayPagingTest(
         assertThat(walked).containsExactlyElementsOf((0..24).map { "item-%02d".format(it) })
         assertThat(walked.distinct()).hasSize(25)
 
-        val emptyUser = signup()
+        val emptyUser = signIn()
         val empty = page(http.get("/ddays?page=1", emptyUser.access))
         assertThat(names(empty)).isEmpty()
         assertThat(empty.path("page").asInt()).isEqualTo(1)
@@ -133,7 +135,7 @@ class DdayPagingTest(
 
     @Test
     fun `sorts by each allowed field and direction and keeps an id tiebreaker`() {
-        val user = signup()
+        val user = signIn()
         insert(user.id, uuid(1), "zeta", "2026-01-01", 1_000, 3_000)
         insert(user.id, uuid(2), "alpha", "2026-01-01", 2_000, 1_000)
         insert(user.id, uuid(3), "mid", "2026-03-01", 1_500, 2_000)
@@ -177,7 +179,7 @@ class DdayPagingTest(
 
     @Test
     fun `rejects invalid sort size and page without changing stored rows`() {
-        val user = signup()
+        val user = signIn()
         insert(user.id, uuid(1), "keep", "2026-05-05", 10, 10)
 
         assertError(http.get("/ddays?sort=userId,asc", user.access), "sort field userId is not allowed")
@@ -210,8 +212,8 @@ class DdayPagingTest(
 
     @Test
     fun `pages stay inside the callers rows`() {
-        val owner = signup()
-        val other = signup()
+        val owner = signIn()
+        val other = signIn()
         insert(owner.id, uuid(1), "owner-late", "2026-12-01", 30, 30)
         insert(owner.id, uuid(2), "owner-early", "2026-01-01", 10, 10)
         insert(other.id, uuid(3), "other-mid", "2026-06-01", 20, 20)
@@ -277,10 +279,10 @@ class DdayPagingTest(
             .update()
     }
 
-    private fun signup(): Session {
-        val email = "user-${UUID.randomUUID()}@example.com"
-        val result = http.post("/auth/signup", """{"email":"$email","password":"$PASSWORD"}""")
-        assertThat(result.status).isEqualTo(201)
+    private fun signIn(): Session {
+        val subject = UUID.randomUUID().toString()
+        val result = http.post("/auth/oauth/google", oauthLoginJson(subject, "$subject@example.com"))
+        assertThat(result.status).isEqualTo(200)
         val node = mapper.readTree(result.body)
         return Session(
             access = node.path("accessToken").asString(),
@@ -296,8 +298,4 @@ class DdayPagingTest(
         val access: String,
         val id: UUID,
     )
-
-    private companion object {
-        const val PASSWORD = "correct-horse"
-    }
 }
