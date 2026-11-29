@@ -9,7 +9,6 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
-import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -22,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.context.request.WebRequest
+import java.util.UUID
 
 @RestController
 @Tag(name = "D-Days")
@@ -31,25 +31,28 @@ class DdayController(
     @PostMapping("/ddays")
     @Operation(summary = "Create a D-Day for the signed-in user")
     @SecurityRequirement(name = BEARER_SCHEME)
-    fun create(@Valid @RequestBody request: DdayWriteRequest): ResponseEntity<DdayResponse> =
-        ResponseEntity.status(HttpStatus.CREATED).body(ddays.create(request))
+    fun create(
+        @Valid @RequestBody request: DdayWriteRequest,
+    ): ResponseEntity<DdayResponse> = ResponseEntity.status(HttpStatus.CREATED).body(ddays.create(request))
 
     @GetMapping("/ddays")
     @Operation(
         summary = "List one page of the signed-in user's D-Days",
-        description = "page is zero-based and defaults to 0. size defaults to 20 and is capped at 100. " +
-            "sort is field,direction. Allowed fields are date, name, createdAt, and updatedAt. " +
-            "Direction is asc or desc and defaults to asc. Repeat sort to combine fields. " +
-            "The default order is date ascending, then id ascending as a stable tiebreaker.",
+        description =
+            "page is zero-based and defaults to 0. size defaults to 20 and is capped at 100. " +
+                "sort is field,direction. Allowed fields are date, name, createdAt, and updatedAt. " +
+                "Direction is asc or desc and defaults to asc. Repeat sort to combine fields. " +
+                "The default order is date ascending, then id ascending as a stable tiebreaker.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
     @Parameter(
         name = "sort",
         `in` = ParameterIn.QUERY,
         required = false,
-        description = "Sort as field,direction. Allowed fields: date, name, createdAt, updatedAt. " +
-            "Direction is asc or desc (default asc). Repeat the parameter to sort by more than one field. " +
-            "An unknown field is rejected. id ascending is always applied last.",
+        description =
+            "Sort as field,direction. Allowed fields: date, name, createdAt, updatedAt. " +
+                "Direction is asc or desc (default asc). Repeat the parameter to sort by more than one field. " +
+                "An unknown field is rejected. id ascending is always applied last.",
         array = ArraySchema(schema = Schema(type = "string", example = "date,asc")),
     )
     fun list(
@@ -75,24 +78,32 @@ class DdayController(
     @GetMapping("/ddays/{id}")
     @Operation(summary = "Get one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
-    fun get(@PathVariable id: UUID): DdayResponse = ddays.get(id)
+    fun get(
+        @PathVariable id: UUID,
+    ): DdayResponse = ddays.get(id)
 
     @PutMapping("/ddays/{id}")
     @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
-    fun replace(@PathVariable id: UUID, @Valid @RequestBody request: DdayWriteRequest): DdayResponse =
-        ddays.update(id, request)
+    fun replace(
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: DdayWriteRequest,
+    ): DdayResponse = ddays.update(id, request)
 
     @PatchMapping("/ddays/{id}")
     @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
-    fun update(@PathVariable id: UUID, @Valid @RequestBody request: DdayWriteRequest): DdayResponse =
-        ddays.update(id, request)
+    fun update(
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: DdayWriteRequest,
+    ): DdayResponse = ddays.update(id, request)
 
     @DeleteMapping("/ddays/{id}")
     @Operation(summary = "Delete one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
-    fun delete(@PathVariable id: UUID): ResponseEntity<Void> {
+    fun delete(
+        @PathVariable id: UUID,
+    ): ResponseEntity<Void> {
         ddays.delete(id)
         return ResponseEntity.noContent().build()
     }

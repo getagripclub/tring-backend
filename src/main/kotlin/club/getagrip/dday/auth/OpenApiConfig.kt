@@ -10,28 +10,29 @@ import org.springframework.context.annotation.Configuration
 @Configuration
 class OpenApiConfig {
     @Bean
-    fun authOpenApiCustomizer(): OpenApiCustomizer = OpenApiCustomizer { openApi ->
-        val components = openApi.components ?: Components()
-        components.addSecuritySchemes(
-            BEARER_SCHEME,
-            SecurityScheme()
-                .type(SecurityScheme.Type.HTTP)
-                .scheme("bearer")
-                .bearerFormat("JWT")
-                .description(
-                    "User access JWT from /auth/login or /auth/signup. " +
-                        "Admin routes use the same header with ADMIN_API_TOKEN.",
-                ),
-        )
-        openApi.components(components)
-        openApi.info(
-            Info()
-                .title("dday")
-                .version("0.0.1")
-                .description(
-                    "D-Day countdown API. Personal D-Days, monthly schedules, and the current user use an access JWT. " +
-                        "Admin routes use ADMIN_API_TOKEN.",
-                ),
-        )
-    }
+    fun authOpenApiCustomizer(): OpenApiCustomizer =
+        OpenApiCustomizer { openApi ->
+            val components = openApi.components ?: Components()
+            components.addSecuritySchemes(
+                BEARER_SCHEME,
+                SecurityScheme()
+                    .type(SecurityScheme.Type.HTTP)
+                    .scheme("bearer")
+                    .bearerFormat("JWT")
+                    .description(
+                        "User access JWT from /auth/login or /auth/signup. " +
+                            "Admin routes use the same header with ADMIN_API_TOKEN.",
+                    ),
+            )
+            openApi.components(components)
+            openApi.info(
+                Info()
+                    .title("dday")
+                    .version("0.0.1")
+                    .description(
+                        "D-Day countdown API. Personal D-Days, monthly schedules, and the current user use an access JWT. " +
+                            "Admin routes use ADMIN_API_TOKEN.",
+                    ),
+            )
+        }
 }

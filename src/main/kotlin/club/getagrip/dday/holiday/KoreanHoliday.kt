@@ -16,7 +16,9 @@ data class KoreanHoliday(
  * Which KASI catalog a row came from.
  * [kind] is the value returned to schedule clients.
  */
-enum class SpecialDaySource(val kind: String) {
+enum class SpecialDaySource(
+    val kind: String,
+) {
     REST("rest"),
     NATIONAL("national"),
     ANNIVERSARY("anniversary"),
@@ -29,7 +31,10 @@ enum class SpecialDaySource(val kind: String) {
     }
 }
 
-enum class KasiOperation(val path: String, val source: SpecialDaySource) {
+enum class KasiOperation(
+    val path: String,
+    val source: SpecialDaySource,
+) {
     REST("getRestDeInfo", SpecialDaySource.REST),
     NATIONAL("getHoliDeInfo", SpecialDaySource.NATIONAL),
     ANNIVERSARY("getAnniversaryInfo", SpecialDaySource.ANNIVERSARY),
@@ -65,8 +70,7 @@ class HolidaySyncDisabledException(
     message: String,
 ) : RuntimeException(message)
 
-internal fun KoreanHoliday.observedOn(): LocalDate =
-    LocalDate.parse(locdate.toString(), DateTimeFormatter.BASIC_ISO_DATE)
+internal fun KoreanHoliday.observedOn(): LocalDate = LocalDate.parse(locdate.toString(), DateTimeFormatter.BASIC_ISO_DATE)
 
 /**
  * One row per date and name. The same day is often returned by more than one
@@ -84,7 +88,10 @@ internal fun List<KoreanHoliday>.deduped(): List<KoreanHoliday> {
     return merged.values.sortedWith(compareBy({ it.locdate }, { it.seq }, { it.dateName }))
 }
 
-private fun mergeSpecialDays(current: KoreanHoliday, incoming: KoreanHoliday): KoreanHoliday {
+private fun mergeSpecialDays(
+    current: KoreanHoliday,
+    incoming: KoreanHoliday,
+): KoreanHoliday {
     val winner = if (sourceRank(current) <= sourceRank(incoming)) current else incoming
     return winner.copy(
         seq = minOf(current.seq, incoming.seq),
@@ -92,8 +99,9 @@ private fun mergeSpecialDays(current: KoreanHoliday, incoming: KoreanHoliday): K
     )
 }
 
-private fun sourceRank(holiday: KoreanHoliday): Int = when (holiday.source) {
-    SpecialDaySource.REST -> 0
-    SpecialDaySource.NATIONAL -> 1
-    SpecialDaySource.ANNIVERSARY -> 2
-}
+private fun sourceRank(holiday: KoreanHoliday): Int =
+    when (holiday.source) {
+        SpecialDaySource.REST -> 0
+        SpecialDaySource.NATIONAL -> 1
+        SpecialDaySource.ANNIVERSARY -> 2
+    }

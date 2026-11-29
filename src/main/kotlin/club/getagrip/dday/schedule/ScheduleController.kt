@@ -8,10 +8,10 @@ import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
-import java.time.LocalDate
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import java.time.LocalDate
 
 data class ScheduleHolidayResponse(
     val date: LocalDate,
@@ -41,12 +41,13 @@ class ScheduleController(
     @GetMapping("/schedules")
     @Operation(
         summary = "List the signed-in user's D-Days and special days for one month",
-        description = "Returns every D-Day owned by the caller whose date falls in the month, " +
-            "and every stored special day in that month: public rest days, national holidays, " +
-            "and anniversaries. Holidays are sorted by date. Each holiday has isHoliday " +
-            "(true when the day is a day off) and kind (rest, national, or anniversary). " +
-            "There is no paging. year is required and must be from 1900 through 2100. " +
-            "month is required and must be from 1 through 12.",
+        description =
+            "Returns every D-Day owned by the caller whose date falls in the month, " +
+                "and every stored special day in that month: public rest days, national holidays, " +
+                "and anniversaries. Holidays are sorted by date. Each holiday has isHoliday " +
+                "(true when the day is a day off) and kind (rest, national, or anniversary). " +
+                "There is no paging. year is required and must be from 1900 through 2100. " +
+                "month is required and must be from 1 through 12.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun list(

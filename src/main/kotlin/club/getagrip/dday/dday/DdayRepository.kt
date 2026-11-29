@@ -1,11 +1,11 @@
 package club.getagrip.dday.dday
 
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
 import java.sql.ResultSet
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
-import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.stereotype.Repository
 
 data class StoredDday(
     val id: UUID,
@@ -21,13 +21,13 @@ class DdayRepository(
     private val jdbc: JdbcClient,
 ) {
     fun insert(dday: StoredDday) {
-        jdbc.sql(
-            """
-            INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
-            VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
-            """.trimIndent(),
-        )
-            .param("id", dday.id)
+        jdbc
+            .sql(
+                """
+                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
+                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
+                """.trimIndent(),
+            ).param("id", dday.id)
             .param("userId", dday.userId)
             .param("name", dday.name)
             .param("targetDate", dday.date)
@@ -36,87 +36,105 @@ class DdayRepository(
             .update()
     }
 
-    fun findOwned(id: UUID, userId: UUID): StoredDday? =
-        jdbc.sql(
-            """
-            SELECT id, user_id, name, target_date, created_at, updated_at
-            FROM dday
-            WHERE id = :id AND user_id = :userId
-            """.trimIndent(),
-        )
-            .param("id", id)
+    fun findOwned(
+        id: UUID,
+        userId: UUID,
+    ): StoredDday? =
+        jdbc
+            .sql(
+                """
+                SELECT id, user_id, name, target_date, created_at, updated_at
+                FROM dday
+                WHERE id = :id AND user_id = :userId
+                """.trimIndent(),
+            ).param("id", id)
             .param("userId", userId)
             .query { rs, _ -> rs.toDday() }
             .optional()
             .orElse(null)
 
     internal fun countOwned(userId: UUID): Long =
-        jdbc.sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId")
+        jdbc
+            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId")
             .param("userId", userId)
             .query(Long::class.java)
             .single()
 
-    internal fun listOwned(userId: UUID, sort: List<DdayOrder>, limit: Int, offset: Long): List<StoredDday> {
+    internal fun listOwned(
+        userId: UUID,
+        sort: List<DdayOrder>,
+        limit: Int,
+        offset: Long,
+    ): List<StoredDday> {
         val orderBy = ddayOrderBy(sort)
-        return jdbc.sql(
-            """
-            SELECT id, user_id, name, target_date, created_at, updated_at
-            FROM dday
-            WHERE user_id = :userId
-            ORDER BY $orderBy
-            LIMIT :limit OFFSET :offset
-            """.trimIndent(),
-        )
-            .param("userId", userId)
+        return jdbc
+            .sql(
+                """
+                SELECT id, user_id, name, target_date, created_at, updated_at
+                FROM dday
+                WHERE user_id = :userId
+                ORDER BY $orderBy
+                LIMIT :limit OFFSET :offset
+                """.trimIndent(),
+            ).param("userId", userId)
             .param("limit", limit)
             .param("offset", offset)
             .query { rs, _ -> rs.toDday() }
             .list()
     }
 
-    fun listOwnedBetween(userId: UUID, from: LocalDate, to: LocalDate): List<StoredDday> =
-        jdbc.sql(
-            """
-            SELECT id, user_id, name, target_date, created_at, updated_at
-            FROM dday
-            WHERE user_id = :userId
-              AND target_date BETWEEN :from AND :to
-            ORDER BY target_date ASC, created_at ASC, id ASC
-            """.trimIndent(),
-        )
-            .param("userId", userId)
+    fun listOwnedBetween(
+        userId: UUID,
+        from: LocalDate,
+        to: LocalDate,
+    ): List<StoredDday> =
+        jdbc
+            .sql(
+                """
+                SELECT id, user_id, name, target_date, created_at, updated_at
+                FROM dday
+                WHERE user_id = :userId
+                  AND target_date BETWEEN :from AND :to
+                ORDER BY target_date ASC, created_at ASC, id ASC
+                """.trimIndent(),
+            ).param("userId", userId)
             .param("from", from)
             .param("to", to)
             .query { rs, _ -> rs.toDday() }
             .list()
 
     fun update(dday: StoredDday): Boolean {
-        val rows = jdbc.sql(
-            """
-            UPDATE dday
-            SET name = :name, target_date = :targetDate, updated_at = :updatedAt
-            WHERE id = :id AND user_id = :userId
-            """.trimIndent(),
-        )
-            .param("id", dday.id)
-            .param("userId", dday.userId)
-            .param("name", dday.name)
-            .param("targetDate", dday.date)
-            .param("updatedAt", dday.updatedAt.toEpochMilli())
-            .update()
+        val rows =
+            jdbc
+                .sql(
+                    """
+                    UPDATE dday
+                    SET name = :name, target_date = :targetDate, updated_at = :updatedAt
+                    WHERE id = :id AND user_id = :userId
+                    """.trimIndent(),
+                ).param("id", dday.id)
+                .param("userId", dday.userId)
+                .param("name", dday.name)
+                .param("targetDate", dday.date)
+                .param("updatedAt", dday.updatedAt.toEpochMilli())
+                .update()
         return rows == 1
     }
 
-    fun deleteOwned(id: UUID, userId: UUID): Boolean {
-        val rows = jdbc.sql(
-            """
-            DELETE FROM dday
-            WHERE id = :id AND user_id = :userId
-            """.trimIndent(),
-        )
-            .param("id", id)
-            .param("userId", userId)
-            .update()
+    fun deleteOwned(
+        id: UUID,
+        userId: UUID,
+    ): Boolean {
+        val rows =
+            jdbc
+                .sql(
+                    """
+                    DELETE FROM dday
+                    WHERE id = :id AND user_id = :userId
+                    """.trimIndent(),
+                ).param("id", id)
+                .param("userId", userId)
+                .update()
         return rows == 1
     }
 

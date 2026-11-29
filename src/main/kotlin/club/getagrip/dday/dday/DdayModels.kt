@@ -46,7 +46,10 @@ annotation class DdayName(
 )
 
 class DdayNameValidator : ConstraintValidator<DdayName, String> {
-    override fun isValid(value: String?, context: ConstraintValidatorContext): Boolean {
+    override fun isValid(
+        value: String?,
+        context: ConstraintValidatorContext,
+    ): Boolean {
         val message = ddayNameError(value) ?: return true
         context.disableDefaultConstraintViolation()
         context.buildConstraintViolationWithTemplate(message).addConstraintViolation()
@@ -62,4 +65,3 @@ internal fun ddayNameError(raw: String?): String? {
         else -> null
     }
 }
-

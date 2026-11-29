@@ -10,10 +10,10 @@ import club.getagrip.dday.holiday.HOLIDAY_YEAR_MIN
 import club.getagrip.dday.holiday.HolidayRepository
 import club.getagrip.dday.holiday.KoreanHoliday
 import club.getagrip.dday.holiday.observedOn
-import java.time.LocalDate
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDate
 
 @Service
 class ScheduleService(
@@ -22,7 +22,10 @@ class ScheduleService(
     private val auth: AuthService,
 ) {
     @Transactional(readOnly = true)
-    fun month(year: Int?, month: Int?): ScheduleResponse {
+    fun month(
+        year: Int?,
+        month: Int?,
+    ): ScheduleResponse {
         val errors = mutableListOf<String>()
         val checkedYear = validatedYear(year, errors)
         val checkedMonth = validatedMonth(month, errors)
@@ -36,13 +39,18 @@ class ScheduleService(
             year = checkedYear,
             month = checkedMonth,
             ddays = ddays.listOwnedBetween(userId, start, end).map { it.toResponse() },
-            holidays = holidays.findAll(checkedYear, checkedMonth)
-                .map { it.toScheduleHoliday() }
-                .sortedWith(compareBy({ it.date }, { it.name }, { it.kind })),
+            holidays =
+                holidays
+                    .findAll(checkedYear, checkedMonth)
+                    .map { it.toScheduleHoliday() }
+                    .sortedWith(compareBy({ it.date }, { it.name }, { it.kind })),
         )
     }
 
-    private fun validatedYear(year: Int?, errors: MutableList<String>): Int? {
+    private fun validatedYear(
+        year: Int?,
+        errors: MutableList<String>,
+    ): Int? {
         if (year == null) {
             errors += "year is required"
             return null
@@ -54,7 +62,10 @@ class ScheduleService(
         return year
     }
 
-    private fun validatedMonth(month: Int?, errors: MutableList<String>): Int? {
+    private fun validatedMonth(
+        month: Int?,
+        errors: MutableList<String>,
+    ): Int? {
         if (month == null) {
             errors += "month is required"
             return null

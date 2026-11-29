@@ -1,7 +1,5 @@
 package club.getagrip.dday.auth
 
-import java.time.Duration
-import java.time.Instant
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -9,6 +7,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
+import java.time.Instant
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -25,16 +25,18 @@ class AuthTtlTest(
 
     @Test
     fun `access and refresh ttls come from the environment`() {
-        val created = http.post(
-            "/auth/signup",
-            """{"email":"ttl@example.com","password":"correct-horse"}""",
-        )
+        val created =
+            http.post(
+                "/auth/signup",
+                """{"email":"ttl@example.com","password":"correct-horse"}""",
+            )
         assertThat(created.status).isEqualTo(201)
         assertThat(mapper.readTree(created.body).path("expiresIn").asLong()).isEqualTo(120)
 
-        val expiresAt = Instant.ofEpochMilli(
-            jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
-        )
+        val expiresAt =
+            Instant.ofEpochMilli(
+                jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
+            )
         val expected = Instant.now().plus(Duration.ofDays(3))
         assertThat(expiresAt).isBetween(expected.minus(Duration.ofMinutes(2)), expected.plus(Duration.ofMinutes(2)))
     }

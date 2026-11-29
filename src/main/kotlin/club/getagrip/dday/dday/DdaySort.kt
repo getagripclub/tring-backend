@@ -55,23 +55,29 @@ internal fun parseDdaySort(raw: List<String>?): List<DdayOrder> {
  */
 internal fun ddayOrderBy(orders: List<DdayOrder>): String {
     val applied = orders.ifEmpty { listOf(DdayOrder(DdaySortField.DATE, SortDirection.ASC)) }
-    val columns = applied.joinToString(", ") { order ->
-        val column = when (order.field) {
-            DdaySortField.DATE -> "target_date"
-            DdaySortField.NAME -> "name"
-            DdaySortField.CREATED_AT -> "created_at"
-            DdaySortField.UPDATED_AT -> "updated_at"
+    val columns =
+        applied.joinToString(", ") { order ->
+            val column =
+                when (order.field) {
+                    DdaySortField.DATE -> "target_date"
+                    DdaySortField.NAME -> "name"
+                    DdaySortField.CREATED_AT -> "created_at"
+                    DdaySortField.UPDATED_AT -> "updated_at"
+                }
+            val direction =
+                when (order.direction) {
+                    SortDirection.ASC -> "ASC"
+                    SortDirection.DESC -> "DESC"
+                }
+            "$column $direction"
         }
-        val direction = when (order.direction) {
-            SortDirection.ASC -> "ASC"
-            SortDirection.DESC -> "DESC"
-        }
-        "$column $direction"
-    }
     return "$columns, id ASC"
 }
 
-private fun parseOneSort(value: String, seen: MutableSet<DdaySortField>): DdayOrder {
+private fun parseOneSort(
+    value: String,
+    seen: MutableSet<DdaySortField>,
+): DdayOrder {
     val trimmed = value.trim()
     if (trimmed.isEmpty()) {
         throw badRequest("sort is invalid")
@@ -82,31 +88,34 @@ private fun parseOneSort(value: String, seen: MutableSet<DdaySortField>): DdayOr
     }
     val property = parts[0].trim()
     val field = sortField(property) ?: throw badRequest(unknownSortField(property))
-    val direction = if (parts.size == 1) {
-        SortDirection.ASC
-    } else {
-        sortDirection(parts[1])
-    }
+    val direction =
+        if (parts.size == 1) {
+            SortDirection.ASC
+        } else {
+            sortDirection(parts[1])
+        }
     if (!seen.add(field)) {
         throw badRequest("sort field ${sortProperty(field)} is duplicated")
     }
     return DdayOrder(field, direction)
 }
 
-private fun sortField(property: String): DdaySortField? = when (property) {
-    "date" -> DdaySortField.DATE
-    "name" -> DdaySortField.NAME
-    "createdAt" -> DdaySortField.CREATED_AT
-    "updatedAt" -> DdaySortField.UPDATED_AT
-    else -> null
-}
+private fun sortField(property: String): DdaySortField? =
+    when (property) {
+        "date" -> DdaySortField.DATE
+        "name" -> DdaySortField.NAME
+        "createdAt" -> DdaySortField.CREATED_AT
+        "updatedAt" -> DdaySortField.UPDATED_AT
+        else -> null
+    }
 
-private fun sortProperty(field: DdaySortField): String = when (field) {
-    DdaySortField.DATE -> "date"
-    DdaySortField.NAME -> "name"
-    DdaySortField.CREATED_AT -> "createdAt"
-    DdaySortField.UPDATED_AT -> "updatedAt"
-}
+private fun sortProperty(field: DdaySortField): String =
+    when (field) {
+        DdaySortField.DATE -> "date"
+        DdaySortField.NAME -> "name"
+        DdaySortField.CREATED_AT -> "createdAt"
+        DdaySortField.UPDATED_AT -> "updatedAt"
+    }
 
 private fun sortDirection(raw: String): SortDirection {
     val token = raw.trim()
@@ -119,14 +128,18 @@ private fun sortDirection(raw: String): SortDirection {
 }
 
 private fun unknownSortField(property: String): String {
-    val shown = property.trim().lineSequence().first().take(FIELD_MESSAGE_MAX)
+    val shown =
+        property
+            .trim()
+            .lineSequence()
+            .first()
+            .take(FIELD_MESSAGE_MAX)
     if (shown.isEmpty() || shown != property.trim()) {
         return "sort is invalid"
     }
     return "sort field $shown is not allowed"
 }
 
-private fun badRequest(message: String): AuthRejectedException =
-    AuthRejectedException(HttpStatus.BAD_REQUEST, message)
+private fun badRequest(message: String): AuthRejectedException = AuthRejectedException(HttpStatus.BAD_REQUEST, message)
 
 private const val FIELD_MESSAGE_MAX = 40

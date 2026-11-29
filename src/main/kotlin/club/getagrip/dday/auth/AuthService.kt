@@ -1,8 +1,5 @@
 package club.getagrip.dday.auth
 
-import java.time.Clock
-import java.util.Locale
-import java.util.UUID
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
@@ -10,6 +7,9 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.util.Locale
+import java.util.UUID
 
 class AuthRejectedException(
     val status: HttpStatus,
@@ -28,7 +28,10 @@ class AuthService(
     private val dummyHash: String = encode("dummy-password-not-used")
 
     @Transactional
-    fun signup(email: String, password: String): TokenResponse {
+    fun signup(
+        email: String,
+        password: String,
+    ): TokenResponse {
         val normalized = normalizeEmail(email)
         if (normalized.length > MAX_EMAIL_LENGTH || !EMAIL.matches(normalized)) {
             throw AuthRejectedException(HttpStatus.BAD_REQUEST, "email must be a valid email address")
@@ -38,28 +41,33 @@ class AuthService(
             throw AuthRejectedException(HttpStatus.CONFLICT, EMAIL_TAKEN)
         }
         val now = clock.instant()
-        val user = StoredUser(
-            id = UUID.randomUUID(),
-            email = normalized,
-            passwordHash = encode(password),
-            createdAt = now,
-        )
+        val user =
+            StoredUser(
+                id = UUID.randomUUID(),
+                email = normalized,
+                passwordHash = encode(password),
+                createdAt = now,
+            )
         try {
             users.insert(user)
         } catch (_: DataIntegrityViolationException) {
             throw AuthRejectedException(HttpStatus.CONFLICT, EMAIL_TAKEN)
         }
-        val refresh = refreshTokens.insert(
-            userId = user.id,
-            familyId = UUID.randomUUID(),
-            expiresAt = now.plus(properties.refreshTtl),
-            createdAt = now,
-        )
+        val refresh =
+            refreshTokens.insert(
+                userId = user.id,
+                familyId = UUID.randomUUID(),
+                expiresAt = now.plus(properties.refreshTtl),
+                createdAt = now,
+            )
         return tokenResponse(user, refresh)
     }
 
     @Transactional
-    fun login(email: String, password: String): TokenResponse {
+    fun login(
+        email: String,
+        password: String,
+    ): TokenResponse {
         val normalized = normalizeEmail(email)
         if (normalized.isEmpty() || normalized.length > MAX_EMAIL_LENGTH) {
             throw AuthRejectedException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN)
@@ -71,12 +79,13 @@ class AuthService(
             throw AuthRejectedException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN)
         }
         val now = clock.instant()
-        val refresh = refreshTokens.insert(
-            userId = user.id,
-            familyId = UUID.randomUUID(),
-            expiresAt = now.plus(properties.refreshTtl),
-            createdAt = now,
-        )
+        val refresh =
+            refreshTokens.insert(
+                userId = user.id,
+                familyId = UUID.randomUUID(),
+                expiresAt = now.plus(properties.refreshTtl),
+                createdAt = now,
+            )
         return tokenResponse(user, refresh)
     }
 
@@ -88,12 +97,13 @@ class AuthService(
         if (refreshTokens.claimActive(hash, now)) {
             val existing = refreshTokens.findByHash(hash) ?: throw invalidRefresh()
             val user = users.findById(existing.userId) ?: throw invalidRefresh()
-            val issued = refreshTokens.insert(
-                userId = user.id,
-                familyId = existing.familyId,
-                expiresAt = now.plus(properties.refreshTtl),
-                createdAt = now,
-            )
+            val issued =
+                refreshTokens.insert(
+                    userId = user.id,
+                    familyId = existing.familyId,
+                    expiresAt = now.plus(properties.refreshTtl),
+                    createdAt = now,
+                )
             return tokenResponse(user, issued)
         }
         val existing = refreshTokens.findByHash(hash)
@@ -118,14 +128,19 @@ class AuthService(
     @Transactional(readOnly = true)
     fun currentUser(): UserResponse {
         val principal = SecurityContextHolder.getContext().authentication?.principal
-        val userId = principal as? UUID
-            ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
-        val user = users.findById(userId)
-            ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
+        val userId =
+            principal as? UUID
+                ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
+        val user =
+            users.findById(userId)
+                ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
         return user.toResponse()
     }
 
-    private fun tokenResponse(user: StoredUser, refreshToken: String): TokenResponse =
+    private fun tokenResponse(
+        user: StoredUser,
+        refreshToken: String,
+    ): TokenResponse =
         TokenResponse(
             accessToken = accessTokens.issue(user.id),
             refreshToken = refreshToken,
@@ -136,8 +151,7 @@ class AuthService(
 
     private fun normalizeEmail(email: String): String = email.trim().lowercase(Locale.ROOT)
 
-    private fun encode(password: String): String =
-        checkNotNull(passwordEncoder.encode(password)) { "password encoder returned null" }
+    private fun encode(password: String): String = checkNotNull(passwordEncoder.encode(password)) { "password encoder returned null" }
 
     private fun validatePassword(password: String) {
         if (password.length !in PASSWORD_MIN..PASSWORD_MAX ||
@@ -150,11 +164,9 @@ class AuthService(
         }
     }
 
-    private fun invalidRefresh(): AuthRejectedException =
-        AuthRejectedException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid")
+    private fun invalidRefresh(): AuthRejectedException = AuthRejectedException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid")
 
-    private fun StoredUser.toResponse(): UserResponse =
-        UserResponse(id = id, email = email, createdAt = createdAt)
+    private fun StoredUser.toResponse(): UserResponse = UserResponse(id = id, email = email, createdAt = createdAt)
 
     private companion object {
         const val EMAIL_TAKEN = "Email is already registered"

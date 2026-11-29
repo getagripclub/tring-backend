@@ -26,7 +26,10 @@ class SecurityConfig {
     fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
 
     @Bean
-    fun accessTokens(environment: Environment, properties: AuthProperties): AccessTokens {
+    fun accessTokens(
+        environment: Environment,
+        properties: AuthProperties,
+    ): AccessTokens {
         requirePositiveTtl(properties.accessTtl, "JWT_ACCESS_TTL")
         requirePositiveTtl(properties.refreshTtl, "JWT_REFRESH_TTL")
         return AccessTokens(
@@ -36,7 +39,10 @@ class SecurityConfig {
     }
 
     @Bean
-    fun securityFilterChain(http: HttpSecurity, accessTokens: AccessTokens): SecurityFilterChain {
+    fun securityFilterChain(
+        http: HttpSecurity,
+        accessTokens: AccessTokens,
+    ): SecurityFilterChain {
         val filter = AccessTokenFilter(accessTokens)
         http {
             csrf { disable() }
@@ -85,11 +91,12 @@ private class AccessTokenFilter(
         if (bearer != null) {
             val userId = accessTokens.verify(bearer)
             if (userId != null) {
-                val authentication = UsernamePasswordAuthenticationToken(
-                    userId,
-                    null,
-                    listOf(SimpleGrantedAuthority("ROLE_USER")),
-                )
+                val authentication =
+                    UsernamePasswordAuthenticationToken(
+                        userId,
+                        null,
+                        listOf(SimpleGrantedAuthority("ROLE_USER")),
+                    )
                 val context = SecurityContextHolder.createEmptyContext()
                 context.authentication = authentication
                 SecurityContextHolder.setContext(context)

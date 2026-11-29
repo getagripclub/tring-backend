@@ -1,7 +1,5 @@
 package club.getagrip.dday.holiday
 
-import java.nio.charset.StandardCharsets
-import java.time.Duration
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -14,6 +12,8 @@ import org.springframework.test.web.client.response.MockRestResponseCreators.wit
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.json.JsonMapper
+import java.nio.charset.StandardCharsets
+import java.time.Duration
 
 class KasiHolidayClientTest {
     @Test
@@ -27,10 +27,13 @@ class KasiHolidayClientTest {
         for (operation in KasiOperation.entries) {
             val builder = RestClient.builder()
             val server = MockRestServiceServer.bindTo(builder).build()
-            server.expect(RequestMatcher { request ->
-                assertThat(request.uri.path).endsWith("/${operation.path}")
-                assertThat(request.uri.rawQuery).isEqualTo(expectedQuery)
-            }).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
+            server
+                .expect(
+                    RequestMatcher { request ->
+                        assertThat(request.uri.path).endsWith("/${operation.path}")
+                        assertThat(request.uri.rawQuery).isEqualTo(expectedQuery)
+                    },
+                ).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
 
             val body = client(builder, properties()).fetch(operation, 2026, null, 1)
 
@@ -44,19 +47,26 @@ class KasiHolidayClientTest {
         assertQuery("abc+def=", "serviceKey=abc%2Bdef%3D&solYear=2026&numOfRows=100&pageNo=1&_type=json")
     }
 
-    private fun assertQuery(serviceKey: String, expectedQuery: String) {
+    private fun assertQuery(
+        serviceKey: String,
+        expectedQuery: String,
+    ) {
         val builder = RestClient.builder()
         val server = MockRestServiceServer.bindTo(builder).build()
-        server.expect(RequestMatcher { request ->
-            assertThat(request.uri.path).endsWith("/getRestDeInfo")
-            assertThat(request.uri.rawQuery).isEqualTo(expectedQuery)
-            assertThat(request.uri.rawQuery).doesNotContain("%252")
-        }).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
+        server
+            .expect(
+                RequestMatcher { request ->
+                    assertThat(request.uri.path).endsWith("/getRestDeInfo")
+                    assertThat(request.uri.rawQuery).isEqualTo(expectedQuery)
+                    assertThat(request.uri.rawQuery).doesNotContain("%252")
+                },
+            ).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
 
-        val properties = HolidayProperties().apply {
-            this.serviceKey = serviceKey
-            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService"
-        }
+        val properties =
+            HolidayProperties().apply {
+                this.serviceKey = serviceKey
+                baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService"
+            }
         val body = client(builder, properties).fetchRestDeInfo(2026, null, 1)
 
         assertThat(body).isEqualTo("{}")
@@ -70,7 +80,8 @@ class KasiHolidayClientTest {
         val pauses = mutableListOf<Duration>()
         val retry = KasiRequestRetry(RetryPause { pauses += it }).apply { jitterMillis = { 0 } }
         repeat(2) {
-            server.expect(anything())
+            server
+                .expect(anything())
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).body("unavailable"))
         }
         server.expect(anything()).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
@@ -103,17 +114,19 @@ class KasiHolidayClientTest {
         builder: RestClient.Builder,
         properties: HolidayProperties,
         retry: KasiRequestRetry = KasiRequestRetry(RetryPause {}).apply { jitterMillis = { 0 } },
-    ): KasiHolidayClient = KasiHolidayClient(
-        restClient = builder.build(),
-        properties = properties,
-        parser = KasiHolidayParser(JsonMapper.builder().build()),
-        retry = retry,
-    )
+    ): KasiHolidayClient =
+        KasiHolidayClient(
+            restClient = builder.build(),
+            properties = properties,
+            parser = KasiHolidayParser(JsonMapper.builder().build()),
+            retry = retry,
+        )
 
-    private fun properties() = HolidayProperties().apply {
-        serviceKey = "test-key"
-        baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService"
-    }
+    private fun properties() =
+        HolidayProperties().apply {
+            serviceKey = "test-key"
+            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService"
+        }
 
     private fun fixture(name: String): String =
         checkNotNull(javaClass.getResourceAsStream("/fixtures/kasi/$name")).bufferedReader().readText()

@@ -6,7 +6,6 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
-import java.time.LocalDate
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -16,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.server.ResponseStatusException
+import java.time.LocalDate
 
 data class HolidayResponse(
     val date: LocalDate,
@@ -62,13 +62,16 @@ class HolidayController(
         description = "Requires Authorization: Bearer ADMIN_API_TOKEN. A user access JWT is not accepted.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
-    fun sync(@RequestParam(required = false) year: Int?): HolidaySyncReport {
-        val results = if (year == null) {
-            syncService.syncUpcomingYears()
-        } else {
-            validateYear(year)
-            listOf(syncService.syncYear(year))
-        }
+    fun sync(
+        @RequestParam(required = false) year: Int?,
+    ): HolidaySyncReport {
+        val results =
+            if (year == null) {
+                syncService.syncUpcomingYears()
+            } else {
+                validateYear(year)
+                listOf(syncService.syncYear(year))
+            }
         return HolidaySyncReport(results.map { it.toResponse() })
     }
 
@@ -101,11 +104,13 @@ private fun KoreanHoliday.toResponse(): HolidayResponse =
 class HolidayExceptionHandler {
     @ExceptionHandler(HolidaySyncDisabledException::class)
     fun disabled(ex: HolidaySyncDisabledException): ResponseEntity<Map<String, String>> =
-        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        ResponseEntity
+            .status(HttpStatus.SERVICE_UNAVAILABLE)
             .body(mapOf("error" to (ex.message ?: "Holiday sync is disabled")))
 
     @ExceptionHandler(KasiApiException::class)
     fun kasi(ex: KasiApiException): ResponseEntity<Map<String, String>> =
-        ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+        ResponseEntity
+            .status(HttpStatus.BAD_GATEWAY)
             .body(mapOf("error" to (ex.message ?: "KASI holiday API request failed")))
 }

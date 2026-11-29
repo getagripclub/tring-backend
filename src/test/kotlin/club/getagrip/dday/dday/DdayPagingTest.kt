@@ -2,8 +2,6 @@ package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
-import java.time.LocalDate
-import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -13,6 +11,8 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.LocalDate
+import java.util.UUID
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DdayPagingTest(
@@ -55,7 +55,13 @@ class DdayPagingTest(
         assertThat(first.path("totalPages").asInt()).isEqualTo(3)
         assertThat(first.path("hasNext").asBoolean()).isTrue()
         assertThat(first.path("content").get(0).has("userId")).isFalse()
-        assertThat(first.path("content").get(0).path("date").asString()).isEqualTo("2026-01-01")
+        assertThat(
+            first
+                .path("content")
+                .get(0)
+                .path("date")
+                .asString(),
+        ).isEqualTo("2026-01-01")
 
         val middle = page(http.get("/ddays?page=1&size=10", user.access))
         assertThat(names(middle)).containsExactlyElementsOf((10..19).map { "item-%02d".format(it) })
@@ -240,7 +246,10 @@ class DdayPagingTest(
         return (0 until content.size()).map { index -> content.get(index).path("name").asString() }
     }
 
-    private fun assertError(result: HttpResult, message: String) {
+    private fun assertError(
+        result: HttpResult,
+        message: String,
+    ) {
         assertThat(result.status).isEqualTo(400)
         assertThat(mapper.readTree(result.body).path("error").asString()).isEqualTo(message)
     }
@@ -253,13 +262,13 @@ class DdayPagingTest(
         createdAt: Long,
         updatedAt: Long,
     ) {
-        jdbc.sql(
-            """
-            INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
-            VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
-            """.trimIndent(),
-        )
-            .param("id", id)
+        jdbc
+            .sql(
+                """
+                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
+                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
+                """.trimIndent(),
+            ).param("id", id)
             .param("userId", userId)
             .param("name", name)
             .param("targetDate", LocalDate.parse(date))
@@ -279,12 +288,14 @@ class DdayPagingTest(
         )
     }
 
-    private fun countDdays(): Long =
-        jdbc.sql("SELECT COUNT(*) FROM dday").query(Long::class.java).single()
+    private fun countDdays(): Long = jdbc.sql("SELECT COUNT(*) FROM dday").query(Long::class.java).single()
 
     private fun uuid(n: Int): UUID = UUID.fromString("00000000-0000-0000-0000-%012d".format(n))
 
-    private data class Session(val access: String, val id: UUID)
+    private data class Session(
+        val access: String,
+        val id: UUID,
+    )
 
     private companion object {
         const val PASSWORD = "correct-horse"

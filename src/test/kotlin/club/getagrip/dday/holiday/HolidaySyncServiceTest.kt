@@ -1,21 +1,22 @@
 package club.getagrip.dday.holiday
 
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 
 class HolidaySyncServiceTest {
     private val seoul = ZoneId.of("Asia/Seoul")
 
     @Test
     fun `year query with rows is stored without month requests`() {
-        val api = FakeKasiApi { _, year, month, pageNo ->
-            check(month == null && pageNo == 1)
-            page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
-        }
+        val api =
+            FakeKasiApi { _, year, month, pageNo ->
+                check(month == null && pageNo == 1)
+                page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
+            }
         val repository = RecordingHolidayRepository()
         val service = service(api, repository, Clock.system(seoul))
 
@@ -41,29 +42,40 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `rest national and anniversary rows are stored and overlapping names collapse`() {
-        val api = FakeKasiApi { operation, year, month, pageNo ->
-            check(month == null && pageNo == 1)
-            when (operation) {
-                KasiOperation.REST -> page(
-                    items = listOf(
-                        item(year, 1, 1, "신정"),
-                        item(year, 3, 1, "삼일절"),
-                    ),
-                    totalCount = 2,
-                )
-                KasiOperation.NATIONAL -> page(
-                    items = listOf(
-                        item(year, 3, 1, "삼일절"),
-                        item(year, 7, 17, "제헌절", holiday = false),
-                    ),
-                    totalCount = 2,
-                )
-                KasiOperation.ANNIVERSARY -> page(
-                    items = listOf(item(year, 4, 5, "식목일", holiday = false, kind = "02")),
-                    totalCount = 1,
-                )
+        val api =
+            FakeKasiApi { operation, year, month, pageNo ->
+                check(month == null && pageNo == 1)
+                when (operation) {
+                    KasiOperation.REST -> {
+                        page(
+                            items =
+                                listOf(
+                                    item(year, 1, 1, "신정"),
+                                    item(year, 3, 1, "삼일절"),
+                                ),
+                            totalCount = 2,
+                        )
+                    }
+
+                    KasiOperation.NATIONAL -> {
+                        page(
+                            items =
+                                listOf(
+                                    item(year, 3, 1, "삼일절"),
+                                    item(year, 7, 17, "제헌절", holiday = false),
+                                ),
+                            totalCount = 2,
+                        )
+                    }
+
+                    KasiOperation.ANNIVERSARY -> {
+                        page(
+                            items = listOf(item(year, 4, 5, "식목일", holiday = false, kind = "02")),
+                            totalCount = 1,
+                        )
+                    }
+                }
             }
-        }
         val repository = RecordingHolidayRepository()
 
         val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
@@ -80,10 +92,11 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `a day off wins when catalogs disagree`() {
-        val merged = listOf(
-            KoreanHoliday(20260606, 1, "현충일", true, "01", SpecialDaySource.REST),
-            KoreanHoliday(20260606, 2, "현충일", false, "02", SpecialDaySource.ANNIVERSARY),
-        ).deduped()
+        val merged =
+            listOf(
+                KoreanHoliday(20260606, 1, "현충일", true, "01", SpecialDaySource.REST),
+                KoreanHoliday(20260606, 2, "현충일", false, "02", SpecialDaySource.ANNIVERSARY),
+            ).deduped()
 
         assertThat(merged).containsExactly(
             KoreanHoliday(20260606, 1, "현충일", true, "01", SpecialDaySource.REST),
@@ -92,17 +105,18 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `pages until totalCount is reached`() {
-        val api = FakeKasiApi { operation, year, month, pageNo ->
-            check(month == null)
-            if (operation != KasiOperation.REST) {
-                return@FakeKasiApi page(items = emptyList(), totalCount = 0)
+        val api =
+            FakeKasiApi { operation, year, month, pageNo ->
+                check(month == null)
+                if (operation != KasiOperation.REST) {
+                    return@FakeKasiApi page(items = emptyList(), totalCount = 0)
+                }
+                when (pageNo) {
+                    1 -> page(items = listOf(item(year, 1, 1, "신정")), totalCount = 2)
+                    2 -> page(items = listOf(item(year, 3, 1, "삼일절")), totalCount = 2)
+                    else -> error("unexpected page $pageNo")
+                }
             }
-            when (pageNo) {
-                1 -> page(items = listOf(item(year, 1, 1, "신정")), totalCount = 2)
-                2 -> page(items = listOf(item(year, 3, 1, "삼일절")), totalCount = 2)
-                else -> error("unexpected page $pageNo")
-            }
-        }
         val repository = RecordingHolidayRepository()
 
         service(api, repository, Clock.system(seoul)).syncYear(2026)
@@ -120,18 +134,19 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `parameter error falls back to each month`() {
-        val api = FakeKasiApi { operation, year, month, _ ->
-            if (operation != KasiOperation.REST) {
-                return@FakeKasiApi page(items = emptyList(), totalCount = 0)
+        val api =
+            FakeKasiApi { operation, year, month, _ ->
+                if (operation != KasiOperation.REST) {
+                    return@FakeKasiApi page(items = emptyList(), totalCount = 0)
+                }
+                if (month == null) {
+                    errorPage(code = "10", message = "INVALID REQUEST PARAMETER ERROR.")
+                } else if (month == 9) {
+                    page(items = listOf(item(year, 9, 24, "추석")), totalCount = 1)
+                } else {
+                    page(items = emptyList(), totalCount = 0)
+                }
             }
-            if (month == null) {
-                errorPage(code = "10", message = "INVALID REQUEST PARAMETER ERROR.")
-            } else if (month == 9) {
-                page(items = listOf(item(year, 9, 24, "추석")), totalCount = 1)
-            } else {
-                page(items = emptyList(), totalCount = 0)
-            }
-        }
         val repository = RecordingHolidayRepository()
 
         val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
@@ -140,7 +155,18 @@ class HolidaySyncServiceTest {
         assertThat(result.count).isEqualTo(1)
         assertThat(api.calls.filter { it.operation == KasiOperation.REST }.map { it.month }).containsExactly(
             null,
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
         )
         assertThat(api.calls.filter { it.operation != KasiOperation.REST }.map { it.month }).containsOnly(null)
         assertThat(repository.replaced).containsExactly(
@@ -151,10 +177,11 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `empty year query leaves stored rows unchanged`() {
-        val api = FakeKasiApi { _, _, month, _ ->
-            check(month == null)
-            page(items = emptyList(), totalCount = 0)
-        }
+        val api =
+            FakeKasiApi { _, _, month, _ ->
+                check(month == null)
+                page(items = emptyList(), totalCount = 0)
+            }
         val repository = RecordingHolidayRepository()
 
         val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
@@ -171,16 +198,17 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `xml auth error does not fall back and does not write`() {
-        val api = FakeKasiApi { _, _, _, _ ->
-            """
-            <OpenAPI_ServiceResponse>
-              <cmmMsgHeader>
-                <returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg>
-                <returnReasonCode>30</returnReasonCode>
-              </cmmMsgHeader>
-            </OpenAPI_ServiceResponse>
-            """.trimIndent()
-        }
+        val api =
+            FakeKasiApi { _, _, _, _ ->
+                """
+                <OpenAPI_ServiceResponse>
+                  <cmmMsgHeader>
+                    <returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg>
+                    <returnReasonCode>30</returnReasonCode>
+                  </cmmMsgHeader>
+                </OpenAPI_ServiceResponse>
+                """.trimIndent()
+            }
         val repository = RecordingHolidayRepository()
 
         val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
@@ -194,14 +222,15 @@ class HolidaySyncServiceTest {
 
     @Test
     fun `a later catalog failure does not write a partial year`() {
-        val api = FakeKasiApi { operation, year, month, _ ->
-            check(month == null)
-            when (operation) {
-                KasiOperation.REST -> page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
-                KasiOperation.NATIONAL -> throw KasiApiException("KASI API error 30: SERVICE_KEY")
-                KasiOperation.ANNIVERSARY -> error("should not be called")
+        val api =
+            FakeKasiApi { operation, year, month, _ ->
+                check(month == null)
+                when (operation) {
+                    KasiOperation.REST -> page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
+                    KasiOperation.NATIONAL -> throw KasiApiException("KASI API error 30: SERVICE_KEY")
+                    KasiOperation.ANNIVERSARY -> error("should not be called")
+                }
             }
-        }
         val repository = RecordingHolidayRepository()
 
         val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
@@ -226,16 +255,17 @@ class HolidaySyncServiceTest {
     @Test
     fun `scheduled range is the seoul year through two years ahead`() {
         val clock = Clock.fixed(Instant.parse("2026-12-31T15:00:00Z"), seoul)
-        val api = FakeKasiApi { operation, year, month, _ ->
-            check(month == null)
-            if (year == 2028) {
-                throw KasiApiException("KASI holiday API request failed (timeout)", retryable = true)
+        val api =
+            FakeKasiApi { operation, year, month, _ ->
+                check(month == null)
+                if (year == 2028) {
+                    throw KasiApiException("KASI holiday API request failed (timeout)", retryable = true)
+                }
+                if (operation != KasiOperation.REST) {
+                    return@FakeKasiApi page(items = emptyList(), totalCount = 0)
+                }
+                page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
             }
-            if (operation != KasiOperation.REST) {
-                return@FakeKasiApi page(items = emptyList(), totalCount = 0)
-            }
-            page(items = listOf(item(year, 1, 1, "신정")), totalCount = 1)
-        }
         val repository = RecordingHolidayRepository()
 
         val results = service(api, repository, clock).syncUpcomingYears()
@@ -258,7 +288,12 @@ class HolidaySyncServiceTest {
         val properties = HolidayProperties().apply { this.serviceKey = serviceKey }
         return HolidaySyncService(
             api = api,
-            parser = KasiHolidayParser(tools.jackson.databind.json.JsonMapper.builder().build()),
+            parser =
+                KasiHolidayParser(
+                    tools.jackson.databind.json.JsonMapper
+                        .builder()
+                        .build(),
+                ),
             repository = repository,
             properties = properties,
             clock = clock,
@@ -277,22 +312,28 @@ class HolidaySyncServiceTest {
         val flag = if (holiday) "Y" else "N"
         return """
             {"dateKind":"$kind","dateName":"$name","isHoliday":"$flag","locdate":$locdate,"seq":1}
-        """.trimIndent()
+            """.trimIndent()
     }
 
-    private fun page(items: List<String>, totalCount: Int): String {
-        val itemsJson = when (items.size) {
-            0 -> "\"\""
-            1 -> """{"item":${items.single()}}"""
-            else -> """{"item":[${items.joinToString(",")}]}"""
-        }
+    private fun page(
+        items: List<String>,
+        totalCount: Int,
+    ): String {
+        val itemsJson =
+            when (items.size) {
+                0 -> "\"\""
+                1 -> """{"item":${items.single()}}"""
+                else -> """{"item":[${items.joinToString(",")}]}"""
+            }
         return """
             {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":$itemsJson,"numOfRows":100,"pageNo":1,"totalCount":$totalCount}}}
-        """.trimIndent()
+            """.trimIndent()
     }
 
-    private fun errorPage(code: String, message: String): String =
-        """{"response":{"header":{"resultCode":"$code","resultMsg":"$message"}}}"""
+    private fun errorPage(
+        code: String,
+        message: String,
+    ): String = """{"response":{"header":{"resultCode":"$code","resultMsg":"$message"}}}"""
 
     private data class Call(
         val operation: KasiOperation,
@@ -306,7 +347,12 @@ class HolidaySyncServiceTest {
     ) : KasiHolidayApi {
         val calls = mutableListOf<Call>()
 
-        override fun fetch(operation: KasiOperation, year: Int, month: Int?, pageNo: Int): String {
+        override fun fetch(
+            operation: KasiOperation,
+            year: Int,
+            month: Int?,
+            pageNo: Int,
+        ): String {
             calls += Call(operation, year, month, pageNo)
             return handler(operation, year, month, pageNo)
         }
@@ -328,8 +374,14 @@ class HolidaySyncServiceTest {
             this.refreshedSources = refreshedSources
         }
 
-        override fun find(year: Int, month: Int?): List<KoreanHoliday> = emptyList()
+        override fun find(
+            year: Int,
+            month: Int?,
+        ): List<KoreanHoliday> = emptyList()
 
-        override fun findAll(year: Int, month: Int?): List<KoreanHoliday> = emptyList()
+        override fun findAll(
+            year: Int,
+            month: Int?,
+        ): List<KoreanHoliday> = emptyList()
     }
 }

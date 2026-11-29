@@ -1,9 +1,9 @@
 package club.getagrip.dday.holiday
 
-import java.time.Duration
-import java.util.concurrent.ThreadLocalRandom
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import java.time.Duration
+import java.util.concurrent.ThreadLocalRandom
 
 fun interface RetryPause {
     fun await(delay: Duration)
