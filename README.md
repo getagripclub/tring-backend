@@ -172,7 +172,9 @@ D-Days are only the caller's rows whose `date` falls in the month, including the
 | `JWT_SECRET` | none | HMAC key, UTF-8, at least 32 bytes. Do not commit it. |
 | `JWT_ACCESS_TTL` | `30m` | Access token lifetime. A Spring `Duration`, such as `30m` or `1h`. |
 | `JWT_REFRESH_TTL` | `14d` | Refresh token lifetime. |
-| `API_DOCS_ENABLED` | `false` | `true` turns on Swagger UI and `/v3/api-docs`. |
+| `API_DOCS_ENABLED` | `false` | `true`는 Scalar(`/docs`)와 OpenAPI(`/v3/api-docs`)를 켭니다. `local`이 아닐 때 `API_DOCS_USERNAME`과 `API_DOCS_PASSWORD`가 둘 다 없으면 기동하지 않습니다. |
+| `API_DOCS_USERNAME` | none | 문서 UI와 OpenAPI 스펙의 HTTP Basic 사용자 이름입니다. |
+| `API_DOCS_PASSWORD` | none | 문서용 HTTP Basic 비밀번호입니다. 커밋하지 않습니다. 기동 시 BCrypt 해시로만 보관하며, 최대 72바이트입니다. |
 
 When `JWT_SECRET` is unset, any profile other than `prod` generates an ephemeral 32-byte key and logs a warning. Tokens from that process stop verifying after a restart. The `prod` profile refuses to start without `JWT_SECRET`. A secret shorter than 32 bytes also refuses to start, in every profile. `JWT_ACCESS_TTL` and `JWT_REFRESH_TTL` must be at least one second.
 
@@ -185,22 +187,38 @@ export JWT_REFRESH_TTL=14d
 
 Signup body: `{"email":"person@example.com","password":"a-long-password"}`. The response contains `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (access token lifetime in seconds), and `user` (`id`, `email`, `createdAt`). Login and refresh use the same shape. Refresh and logout send `{"refreshToken":"..."}`. Logout responds `204` even when the token is already gone. Passwords are 8 to 72 characters. Email is stored in lowercase. A duplicate email is `409`. A wrong login is `401` with `{"error":"..."}`. Missing authentication on a protected route is `401` JSON, and a forbidden authenticated request is `403` JSON.
 
-### API docs
+### API 문서
 
-Swagger UI and the OpenAPI document are off unless you opt in. springdoc-openapi 3.2.1 is the line built for Spring Boot 4.2. Leave the docs off outside a local run. The UI is not authenticated by itself.
+API 문서는 기본적으로 꺼져 있습니다. Swagger UI는 제거했습니다. 문서를 켜면 springdoc-openapi 3.2.1(API 전용 스타터)이 만든 OpenAPI 문서를 Scalar가 보여 줍니다. UI는 공식 Spring Boot 연동 `com.scalar.maven:scalar-webmvc` 0.8.2이고, JavaScript 번들은 그 JAR 안에 있습니다. 실행 중에 CDN에서 UI를 받지 않습니다.
+
+문서 화면과 OpenAPI 스펙은 HTTP Basic으로만 열립니다. 사용자 API의 JWT와 `/admin/**`의 `ADMIN_API_TOKEN`은 그대로입니다. Basic 인증은 `/docs`와 `/v3/api-docs`에만 적용됩니다.
+
+`local` 프로파일은 문서를 켜려고 합니다. `API_DOCS_USERNAME`과 `API_DOCS_PASSWORD`가 둘 다 없으면 문서를 내려 둔 채 기동하고, 인증 없는 문서는 만들지 않습니다.
+
+`local`이 아닌 프로파일(운영 포함)에서 문서를 켰는데 아이디나 비밀번호가 비어 있으면 애플리케이션은 기동을 거부합니다. 스펙이 인증 없이 열리는 것보다, 설정이 잘못된 프로세스를 띄우지 않는 쪽이 안전합니다. 비밀번호는 환경 변수에만 두고 커밋하지 않습니다. 프로세스는 그 값을 BCrypt 해시로 바꾼 뒤 상수 시간으로 비교합니다. BCrypt가 72바이트에서 잘리므로 비밀번호는 최대 72바이트입니다.
 
 ```bash
+export API_DOCS_USERNAME='docs-admin'
+export API_DOCS_PASSWORD="$(openssl rand -base64 32)"
+export API_DOCS_ENABLED=true
+export JWT_SECRET="$(openssl rand -base64 32)"
+./gradlew bootRun
+```
+
+`local` 프로파일에서도 같은 아이디와 비밀번호가 필요합니다.
+
+```bash
+export API_DOCS_USERNAME='docs-admin'
+export API_DOCS_PASSWORD="$(openssl rand -base64 32)"
 export JWT_SECRET="$(openssl rand -base64 32)"
 export SPRING_PROFILES_ACTIVE=local
 ./gradlew bootRun
 ```
 
-`API_DOCS_ENABLED=true` enables the same pages without the `local` profile.
-
-- Swagger UI: http://localhost:8080/swagger-ui.html
+- Scalar: http://localhost:8080/docs
 - OpenAPI: http://localhost:8080/v3/api-docs
 
-In Authorize, paste a user access token to call `/users/me`, `/ddays`, and `/schedules`, or paste `ADMIN_API_TOKEN` to call `/admin/holidays/sync`. Both use the Bearer scheme.
+브라우저가 Basic 인증을 묻습니다. 스펙의 `bearer` 스킴은 사용자 access JWT입니다. Scalar에서 요청을 보낼 때 Authorize에 access token을 넣으면 `/users/me`, `/ddays`, `/schedules`를 호출할 수 있고, `ADMIN_API_TOKEN`을 넣으면 `/admin/holidays/sync`를 호출할 수 있습니다. 문서 화면의 Basic 인증은 이 API 호출의 인증이 아닙니다.
 
 ## Build
 

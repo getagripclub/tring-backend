@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
@@ -39,9 +40,11 @@ class SecurityConfig {
     }
 
     @Bean
+    @Order(2)
     fun securityFilterChain(
         http: HttpSecurity,
         accessTokens: AccessTokens,
+        apiDocs: ApiDocsCredentials,
     ): SecurityFilterChain {
         val filter = AccessTokenFilter(accessTokens)
         http {
@@ -66,9 +69,11 @@ class SecurityConfig {
                 authorize("/holidays/**", permitAll)
                 authorize("/admin/**", permitAll)
                 authorize("/auth/**", permitAll)
-                authorize("/v3/api-docs", permitAll)
-                authorize("/v3/api-docs.yaml", permitAll)
-                authorize("/v3/api-docs/**", permitAll)
+                if (!apiDocs.active) {
+                    for (pattern in ApiDocs.securityMatchers) {
+                        authorize(pattern, permitAll)
+                    }
+                }
                 authorize("/swagger-ui.html", permitAll)
                 authorize("/swagger-ui/**", permitAll)
                 authorize(anyRequest, authenticated)

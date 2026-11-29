@@ -1,13 +1,36 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.DdayApplication
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.catchThrowable
 import org.junit.jupiter.api.Test
+import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.test.context.ActiveProfiles
 import tools.jackson.databind.json.JsonMapper
+import java.util.Base64
+import java.util.UUID
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+private const val DOCS_USER = "docs-admin"
+private const val DOCS_PASSWORD = "docs-password"
+
+private fun docsBasic(
+    username: String,
+    password: String,
+): String {
+    val token = Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+    return "Basic $token"
+}
+
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = [
+        "API_DOCS_USERNAME=docs-admin",
+        "API_DOCS_PASSWORD=docs-password",
+    ],
+)
 @ActiveProfiles("local")
 class ApiDocsLocalProfileTest {
     @field:LocalServerPort
@@ -17,8 +40,8 @@ class ApiDocsLocalProfileTest {
     private val mapper = JsonMapper.builder().build()
 
     @Test
-    fun `local profile serves swagger ui and the bearer scheme`() {
-        val spec = http.get("/v3/api-docs")
+    fun `local profile serves scalar and the bearer scheme`() {
+        val spec = http.getAuthorized("/v3/api-docs", docsBasic(DOCS_USER, DOCS_PASSWORD))
         assertThat(spec.status).isEqualTo(200)
         val root = mapper.readTree(spec.body)
         val scheme = root.path("components").path("securitySchemes").path("bearer")
@@ -153,30 +176,153 @@ class ApiDocsLocalProfileTest {
                 .has("security"),
         ).isFalse()
 
-        val ui = http.get("/swagger-ui/index.html")
+        val ui = http.getAuthorized("/docs", docsBasic(DOCS_USER, DOCS_PASSWORD))
         assertThat(ui.status).isEqualTo(200)
-        assertThat(ui.body).contains("swagger")
-        assertThat(http.get("/swagger-ui/swagger-ui-bundle.js").status).isEqualTo(200)
-        assertThat(http.get("/swagger-ui/swagger-ui.css").status).isEqualTo(200)
-        assertThat(http.get("/swagger-ui.html").status).isIn(200, 302)
+        assertThat(ui.body).contains("scalar.js")
+        assertThat(ui.body).contains("/v3/api-docs")
+        assertThat(ui.body).doesNotContain(DOCS_PASSWORD)
+        assertThat(ui.body).doesNotContain("cdn.jsdelivr.net")
+        assertThat(ui.body).doesNotContain("unpkg.com")
+        assertThat(ui.body).doesNotContain("registry.scalar.com")
+        assertThat(ui.body).doesNotContain("fonts.googleapis.com")
+        val bundle = http.getAuthorized("/docs/scalar.js", docsBasic(DOCS_USER, DOCS_PASSWORD))
+        assertThat(bundle.status).isEqualTo(200)
+        assertThat(bundle.body.length).isGreaterThan(1000)
+        assertThat(http.get("/swagger-ui.html").status).isEqualTo(404)
+        assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
+        assertThat(http.get("/docs").status).isEqualTo(401)
     }
 }
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["API_DOCS_ENABLED=true"],
+    properties = [
+        "API_DOCS_ENABLED=true",
+        "API_DOCS_USERNAME=docs-admin",
+        "API_DOCS_PASSWORD=docs-password",
+    ],
 )
 class ApiDocsEnvFlagTest {
     @field:LocalServerPort
     var port: Int = 0
 
     private val http: AuthHttp by lazy { AuthHttp(port) }
+    private val mapper = JsonMapper.builder().build()
 
     @Test
-    fun `API_DOCS_ENABLED turns the document on without the local profile`() {
-        val spec = http.get("/v3/api-docs")
+    fun `API_DOCS_ENABLED serves scalar behind basic auth without the local profile`() {
+        val anonymousDocs = http.get("/docs")
+        assertThat(anonymousDocs.status).isEqualTo(401)
+        assertThat(anonymousDocs.wwwAuthenticate).contains("Basic")
+        assertThat(anonymousDocs.body).contains("Authentication is required")
+        assertThat(http.get("/docs/scalar.js").status).isEqualTo(401)
+        assertThat(http.get("/v3/api-docs").status).isEqualTo(401)
+        assertThat(http.get("/v3/api-docs.yaml").status).isEqualTo(401)
+
+        val wrongPassword = http.getAuthorized("/docs", docsBasic(DOCS_USER, "wrong-password"))
+        assertThat(wrongPassword.status).isEqualTo(401)
+        assertThat(wrongPassword.wwwAuthenticate).contains("Basic")
+        val wrongUser = http.getAuthorized("/v3/api-docs", docsBasic("someone-else", DOCS_PASSWORD))
+        assertThat(wrongUser.status).isEqualTo(401)
+
+        val spec = http.getAuthorized("/v3/api-docs", docsBasic(DOCS_USER, DOCS_PASSWORD))
         assertThat(spec.status).isEqualTo(200)
         assertThat(spec.body).contains("\"/users/me\"")
-        assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(200)
+        assertThat(spec.body).contains("\"bearer\"")
+        assertThat(spec.body).doesNotContain(DOCS_PASSWORD)
+        val yaml = http.getAuthorized("/v3/api-docs.yaml", docsBasic(DOCS_USER, DOCS_PASSWORD))
+        assertThat(yaml.status).isEqualTo(200)
+        assertThat(yaml.body).contains("/users/me")
+
+        val ui = http.getAuthorized("/docs", docsBasic(DOCS_USER, DOCS_PASSWORD))
+        assertThat(ui.status).isEqualTo(200)
+        assertThat(ui.body).contains("scalar.js")
+        assertThat(ui.body).contains("/v3/api-docs")
+        assertThat(ui.body).doesNotContain(DOCS_PASSWORD)
+        assertThat(ui.body).doesNotContain("cdn.jsdelivr.net")
+        assertThat(ui.body).doesNotContain("registry.scalar.com")
+        val bundle = http.getAuthorized("/docs/scalar.js", docsBasic(DOCS_USER, DOCS_PASSWORD))
+        assertThat(bundle.status).isEqualTo(200)
+        assertThat(bundle.body.length).isGreaterThan(1000)
+
+        assertThat(http.get("/swagger-ui.html").status).isEqualTo(404)
+        assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
+        assertThat(http.get("/webjars/scalar/scalar.js").status).isIn(401, 404)
+
+        assertThat(http.get("/ping").status).isEqualTo(200)
+        assertThat(http.get("/users/me").status).isEqualTo(401)
+        assertThat(http.getAuthorized("/users/me", docsBasic(DOCS_USER, DOCS_PASSWORD)).status).isEqualTo(401)
+
+        val email = "user-${UUID.randomUUID()}@example.com"
+        val created = http.post("/auth/signup", """{"email":"$email","password":"a-long-password"}""")
+        assertThat(created.status).isEqualTo(201)
+        val accessToken = mapper.readTree(created.body).path("accessToken").asString()
+        assertThat(http.get("/users/me", accessToken).status).isEqualTo(200)
+        assertThat(http.get("/users/me", DOCS_PASSWORD).status).isEqualTo(401)
+    }
+}
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("local")
+class ApiDocsLocalWithoutCredentialsTest {
+    @field:LocalServerPort
+    var port: Int = 0
+
+    private val http: AuthHttp by lazy { AuthHttp(port) }
+
+    @Test
+    fun `local profile without credentials keeps docs off`() {
+        assertThat(http.get("/ping").status).isEqualTo(200)
+        assertThat(http.get("/docs").status).isEqualTo(404)
+        assertThat(http.get("/docs/scalar.js").status).isEqualTo(404)
+        assertThat(http.get("/v3/api-docs").status).isEqualTo(404)
+        assertThat(http.get("/v3/api-docs.yaml").status).isEqualTo(404)
+    }
+}
+
+class ApiDocsMissingCredentialsTest {
+    @Test
+    fun `enabled docs without credentials refuse to start outside local`() {
+        assertDocsRefuseToStart("API_DOCS_ENABLED=true")
+    }
+
+    @Test
+    fun `username without a password refuses to start outside local`() {
+        assertDocsRefuseToStart(
+            "API_DOCS_ENABLED=true",
+            "API_DOCS_USERNAME=$DOCS_USER",
+        )
+    }
+
+    @Test
+    fun `password longer than bcrypt can store refuses to start`() {
+        assertDocsRefuseToStart(
+            "API_DOCS_ENABLED=true",
+            "API_DOCS_USERNAME=$DOCS_USER",
+            "API_DOCS_PASSWORD=${"a".repeat(73)}",
+        )
+    }
+
+    private fun assertDocsRefuseToStart(vararg properties: String) {
+        var started: ConfigurableApplicationContext? = null
+        val thrown =
+            try {
+                catchThrowable {
+                    started =
+                        SpringApplicationBuilder(DdayApplication::class.java)
+                            .properties(*properties)
+                            .run()
+                }
+            } finally {
+                started?.close()
+            }
+        assertThat(thrown).isNotNull
+        val messages = mutableListOf<String>()
+        var current = thrown
+        while (current != null) {
+            messages.add(current.message ?: "")
+            current = current.cause
+        }
+        assertThat(messages.joinToString("\n")).contains("API_DOCS_PASSWORD")
     }
 }

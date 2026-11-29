@@ -8,6 +8,7 @@ internal data class HttpResult(
     val status: Int,
     val body: String,
     val setCookie: String?,
+    val wwwAuthenticate: String?,
 )
 
 internal class AuthHttp(
@@ -19,6 +20,11 @@ internal class AuthHttp(
         path: String,
         token: String? = null,
     ): HttpResult = exchange(HttpMethod.GET, path, null, token)
+
+    fun getAuthorized(
+        path: String,
+        authorization: String,
+    ): HttpResult = exchange(HttpMethod.GET, path, null, null, authorization)
 
     fun post(
         path: String,
@@ -48,6 +54,7 @@ internal class AuthHttp(
         path: String,
         json: String?,
         token: String?,
+        authorization: String? = null,
     ): HttpResult {
         val request =
             http
@@ -57,7 +64,9 @@ internal class AuthHttp(
                     if (json != null) {
                         headers.contentType = MediaType.APPLICATION_JSON
                     }
-                    if (token != null) {
+                    if (authorization != null) {
+                        headers.set("Authorization", authorization)
+                    } else if (token != null) {
                         headers.set("Authorization", "Bearer $token")
                     }
                 }
@@ -67,6 +76,7 @@ internal class AuthHttp(
                 status = response.statusCode.value(),
                 body = response.bodyTo(String::class.java) ?: "",
                 setCookie = response.headers.getFirst("Set-Cookie"),
+                wwwAuthenticate = response.headers.getFirst("WWW-Authenticate"),
             )
         }
     }
