@@ -35,7 +35,7 @@ class DdayEndpointTest(
     @Test
     fun `creates lists gets updates and deletes the callers ddays`() {
         val user = signup()
-        assertThat(http.get("/ddays", user.access).body).isEqualTo("[]")
+        assertEmptyPage(http.get("/ddays", user.access).body)
 
         val ignoredId = UUID.randomUUID()
         val created = http.post(
@@ -62,7 +62,13 @@ class DdayEndpointTest(
 
         val listed = mapper.readTree(http.get("/ddays", user.access).body)
         assertThat(dates(listed)).containsExactly("2026-01-01", "2026-02-17", "2026-12-25")
-        assertThat(listed).hasSize(3)
+        assertThat(listed.path("content")).hasSize(3)
+        assertThat(listed.path("page").asInt()).isEqualTo(0)
+        assertThat(listed.path("size").asInt()).isEqualTo(20)
+        assertThat(listed.path("totalElements").asInt()).isEqualTo(3)
+        assertThat(listed.path("totalPages").asInt()).isEqualTo(1)
+        assertThat(listed.path("hasNext").asBoolean()).isFalse()
+        assertThat(listed.path("content").get(0).has("userId")).isFalse()
 
         val loaded = http.get("/ddays/$id", user.access)
         assertThat(loaded.status).isEqualTo(200)
@@ -99,7 +105,7 @@ class DdayEndpointTest(
         val id = created.path("id").asString()
         val missing = UUID.randomUUID()
 
-        assertThat(http.get("/ddays", other.access).body).isEqualTo("[]")
+        assertEmptyPage(http.get("/ddays", other.access).body)
         assertThat(dates(mapper.readTree(http.get("/ddays", owner.access).body))).containsExactly("2026-05-05")
 
         val hidden = http.get("/ddays/$id", other.access)
@@ -166,6 +172,10 @@ class DdayEndpointTest(
         val missing = http.get("/ddays")
         assertThat(missing.status).isEqualTo(401)
         assertThat(missing.body).isEqualTo("""{"error":"Authentication is required"}""")
+        val paged = http.get("/ddays?page=0&size=10&sort=name,desc")
+        assertThat(paged.status).isEqualTo(401)
+        assertThat(paged.body).isEqualTo("""{"error":"Authentication is required"}""")
+        assertThat(http.get("/ddays?page=0&size=10&sort=date,asc", "not-a-jwt").status).isEqualTo(401)
         assertThat(http.post("/ddays", body("Trip", "2026-01-01")).status).isEqualTo(401)
         assertThat(http.get("/ddays/$id").status).isEqualTo(401)
         assertThat(http.put("/ddays/$id", body("Trip", "2026-01-02")).status).isEqualTo(401)
@@ -183,8 +193,20 @@ class DdayEndpointTest(
 
     private fun errorOf(body: String): String = mapper.readTree(body).path("error").asString()
 
-    private fun dates(node: JsonNode): List<String> =
-        (0 until node.size()).map { index -> node.get(index).path("date").asString() }
+    private fun dates(page: JsonNode): List<String> {
+        val content = page.path("content")
+        return (0 until content.size()).map { index -> content.get(index).path("date").asString() }
+    }
+
+    private fun assertEmptyPage(body: String) {
+        val page = mapper.readTree(body)
+        assertThat(page.path("content").size()).isEqualTo(0)
+        assertThat(page.path("page").asInt()).isEqualTo(0)
+        assertThat(page.path("size").asInt()).isEqualTo(20)
+        assertThat(page.path("totalElements").asInt()).isEqualTo(0)
+        assertThat(page.path("totalPages").asInt()).isEqualTo(0)
+        assertThat(page.path("hasNext").asBoolean()).isFalse()
+    }
 
     private fun body(name: String, date: String): String =
         """{"name":${mapper.writeValueAsString(name)},"date":"$date"}"""

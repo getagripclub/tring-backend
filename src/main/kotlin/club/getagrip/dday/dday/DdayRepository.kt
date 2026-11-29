@@ -50,18 +50,29 @@ class DdayRepository(
             .optional()
             .orElse(null)
 
-    fun listOwned(userId: UUID): List<StoredDday> =
-        jdbc.sql(
+    internal fun countOwned(userId: UUID): Long =
+        jdbc.sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId")
+            .param("userId", userId)
+            .query(Long::class.java)
+            .single()
+
+    internal fun listOwned(userId: UUID, sort: List<DdayOrder>, limit: Int, offset: Long): List<StoredDday> {
+        val orderBy = ddayOrderBy(sort)
+        return jdbc.sql(
             """
             SELECT id, user_id, name, target_date, created_at, updated_at
             FROM dday
             WHERE user_id = :userId
-            ORDER BY target_date ASC, created_at ASC, id ASC
+            ORDER BY $orderBy
+            LIMIT :limit OFFSET :offset
             """.trimIndent(),
         )
             .param("userId", userId)
+            .param("limit", limit)
+            .param("offset", offset)
             .query { rs, _ -> rs.toDday() }
             .list()
+    }
 
     fun listOwnedBetween(userId: UUID, from: LocalDate, to: LocalDate): List<StoredDday> =
         jdbc.sql(

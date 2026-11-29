@@ -81,7 +81,7 @@ A signed-in user stores their own named dates. Send `Authorization: Bearer` with
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `POST` | `/ddays` | Bearer access JWT | Create a D-Day. `201` and the created item |
-| `GET` | `/ddays` | Bearer access JWT | List the caller's D-Days, `date` ascending |
+| `GET` | `/ddays` | Bearer access JWT | List one page of the caller's D-Days |
 | `GET` | `/ddays/{id}` | Bearer access JWT | Get one of the caller's D-Days |
 | `PUT` | `/ddays/{id}` | Bearer access JWT | Replace `name` and `date` |
 | `PATCH` | `/ddays/{id}` | Bearer access JWT | Replace `name` and `date` |
@@ -107,13 +107,44 @@ Response:
 
 `name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
 
+`GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
+
+```text
+GET /ddays?page=0&size=20&sort=date,asc
+GET /ddays?sort=name,desc
+GET /ddays?sort=date,asc&sort=name,desc
+GET /ddays?sort=createdAt,desc
+GET /ddays?sort=updatedAt,asc
+```
+
+```json
+{
+  "content": [
+    {
+      "id": "6f1b1c3e-8a0d-4e2a-9c3b-1d2e3f4a5b6c",
+      "name": "Trip",
+      "date": "2026-12-25",
+      "createdAt": "2026-11-28T15:04:05.123Z",
+      "updatedAt": "2026-11-28T15:04:05.123Z"
+    }
+  ],
+  "page": 0,
+  "size": 20,
+  "totalElements": 1,
+  "totalPages": 1,
+  "hasNext": false
+}
+```
+
+`content` uses the same item shape as the other D-Day responses. `totalPages` is 0 when the caller has no D-Days. A page past the end is empty and `hasNext` is false.
+
 ## Monthly schedule
 
 `GET /schedules?year=2026&month=12` returns the caller's D-Days and the stored special days for that month in one response. There is no paging. Send `Authorization: Bearer` with an access JWT. A missing or invalid token is `401`.
 
 `year` is required, from 1900 through 2100. `month` is required, from 1 through 12. A missing or invalid value is `400` with `{"error":"..."}`.
 
-D-Days are only the caller's rows whose `date` falls in the month, including the first and last day. They use the same item shape as `GET /ddays` and are sorted by date. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
+D-Days are only the caller's rows whose `date` falls in the month, including the first and last day. They use the same item shape as one element of `GET /ddays` `content` and are sorted by date. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
 
 ```json
 {

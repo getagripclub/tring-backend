@@ -27,6 +27,15 @@ data class DdayResponse(
     val updatedAt: Instant,
 )
 
+data class DdayPageResponse(
+    val content: List<DdayResponse>,
+    val page: Int,
+    val size: Int,
+    val totalElements: Long,
+    val totalPages: Int,
+    val hasNext: Boolean,
+)
+
 @Target(AnnotationTarget.FIELD)
 @Retention(AnnotationRetention.RUNTIME)
 @Constraint(validatedBy = [DdayNameValidator::class])

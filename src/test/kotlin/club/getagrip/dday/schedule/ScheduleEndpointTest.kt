@@ -93,7 +93,13 @@ class ScheduleEndpointTest(
         assertThat(february.toString()).doesNotContain("Theirs")
 
         val listed = mapper.readTree(http.get("/ddays", user.access).body)
-        assertThat(dates(listed)).containsExactly("2024-01-31", "2024-02-01", "2024-02-29", "2024-03-01")
+        assertThat(dates(listed.path("content"))).containsExactly(
+            "2024-01-31",
+            "2024-02-01",
+            "2024-02-29",
+            "2024-03-01",
+        )
+        assertThat(listed.path("totalElements").asInt()).isEqualTo(4)
         val publicFebruary = mapper.readTree(http.get("/holidays?year=2024&month=2").body)
         assertThat(names(publicFebruary)).containsExactly("LeapDay")
         assertThat(publicFebruary.get(0).has("kind")).isFalse()
