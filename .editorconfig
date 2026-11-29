@@ -1,3 +1,5 @@
+# EditorConfig is the shared style for IntelliJ, vim, and ktlint.
+# https://editorconfig.org
 root = true
 
 [*]
@@ -8,8 +10,18 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 
+[*.{kt,kts}]
+max_line_length = 140
+ktlint_code_style = ktlint_official
+ij_kotlin_code_style_defaults = KOTLIN_OFFICIAL
+ij_continuation_indent_size = 4
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+ij_kotlin_imports_layout = *,java.**,javax.**,kotlin.**,^
+
 [*.{yml,yaml}]
 indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
+max_line_length = off
