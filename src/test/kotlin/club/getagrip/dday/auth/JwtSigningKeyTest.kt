@@ -71,12 +71,14 @@ class JwtSigningKeyTest {
     }
 
     @Test
-    fun `missing secret outside prod starts and can sign up`(output: CapturedOutput) {
+    fun `missing secret outside prod starts and can sign in`(output: CapturedOutput) {
         val app =
             SpringApplicationBuilder(DdayApplication::class.java).run(
                 "--dday.auth.jwt-secret=",
                 "--server.port=0",
                 "--dday.holidays.scheduling-enabled=false",
+                "--dday.auth.oauth.verifier=stub",
+                "--dday.auth.oauth.google-client-ids=test-google-client",
             )
         try {
             assertThat(output).contains("ephemeral signing key")
@@ -87,13 +89,13 @@ class JwtSigningKeyTest {
                     .baseUrl("http://127.0.0.1:$port")
                     .build()
                     .post()
-                    .uri("/auth/signup")
+                    .uri("/auth/oauth/google")
                     .header("Content-Type", "application/json")
-                    .body("""{"email":"ephemeral@example.com","password":"correct-horse"}""")
+                    .body(oauthLoginJson("ephemeral-user", "ephemeral@example.com"))
                     .exchange { _, incoming ->
                         incoming.statusCode.value() to (incoming.bodyTo(String::class.java) ?: "")
                     }
-            assertThat(response.first).isEqualTo(201)
+            assertThat(response.first).isEqualTo(200)
             assertThat(response.second).contains("accessToken")
         } finally {
             app.close()

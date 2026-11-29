@@ -2,6 +2,7 @@ package club.getagrip.dday
 
 import club.getagrip.dday.auth.ApiDocsProperties
 import club.getagrip.dday.auth.AuthProperties
+import club.getagrip.dday.auth.OAuthProperties
 import club.getagrip.dday.holiday.AdminProperties
 import club.getagrip.dday.holiday.HolidayProperties
 import org.springframework.boot.autoconfigure.SpringBootApplication
@@ -14,6 +15,7 @@ import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoCon
     HolidayProperties::class,
     AdminProperties::class,
     AuthProperties::class,
+    OAuthProperties::class,
     ApiDocsProperties::class,
 )
 class DdayApplication

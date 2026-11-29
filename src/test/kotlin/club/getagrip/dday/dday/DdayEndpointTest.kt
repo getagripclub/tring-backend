@@ -2,6 +2,7 @@ package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
+import club.getagrip.dday.auth.oauthLoginJson
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -29,12 +30,13 @@ class DdayEndpointTest(
     fun clear() {
         jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
+        jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
     }
 
     @Test
     fun `creates lists gets updates and deletes the callers ddays`() {
-        val user = signup()
+        val user = signIn()
         assertEmptyPage(http.get("/ddays", user.access).body)
 
         val ignoredId = UUID.randomUUID()
@@ -100,8 +102,8 @@ class DdayEndpointTest(
 
     @Test
     fun `another users id is hidden the same way as a missing id`() {
-        val owner = signup()
-        val other = signup()
+        val owner = signIn()
+        val other = signIn()
         val created = mapper.readTree(http.post("/ddays", body("Secret", "2026-05-05"), owner.access).body)
         val id = created.path("id").asString()
         val missing = UUID.randomUUID()
@@ -130,7 +132,7 @@ class DdayEndpointTest(
 
     @Test
     fun `invalid names and dates are rejected`() {
-        val user = signup()
+        val user = signIn()
         val padded = " ${"가".repeat(DDAY_NAME_MAX)} "
         val accepted = http.post("/ddays", body(padded, "2026-04-04"), user.access)
         assertThat(accepted.status).isEqualTo(201)
@@ -166,7 +168,7 @@ class DdayEndpointTest(
 
     @Test
     fun `ddays require an access token`() {
-        val user = signup()
+        val user = signIn()
         val created = http.post("/ddays", body("Trip", "2026-01-01"), user.access)
         val id = mapper.readTree(created.body).path("id").asString()
 
@@ -217,10 +219,10 @@ class DdayEndpointTest(
         date: String,
     ): String = """{"name":${mapper.writeValueAsString(name)},"date":"$date"}"""
 
-    private fun signup(): Session {
-        val email = "user-${UUID.randomUUID()}@example.com"
-        val result = http.post("/auth/signup", """{"email":"$email","password":"$PASSWORD"}""")
-        assertThat(result.status).isEqualTo(201)
+    private fun signIn(): Session {
+        val subject = UUID.randomUUID().toString()
+        val result = http.post("/auth/oauth/google", oauthLoginJson(subject, "$subject@example.com"))
+        assertThat(result.status).isEqualTo(200)
         val node = mapper.readTree(result.body)
         return Session(
             access = node.path("accessToken").asString(),
@@ -248,8 +250,4 @@ class DdayEndpointTest(
         val access: String,
         val id: UUID,
     )
-
-    private companion object {
-        const val PASSWORD = "correct-horse"
-    }
 }

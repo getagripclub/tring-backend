@@ -4,11 +4,13 @@ import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.context.SecurityContextHolder
-import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
-import java.util.Locale
+import java.time.Instant
 import java.util.UUID
 
 class AuthRejectedException(
@@ -19,74 +21,47 @@ class AuthRejectedException(
 @Service
 class AuthService(
     private val users: UserRepository,
+    private val socialAccounts: SocialAccountRepository,
     private val refreshTokens: RefreshTokenRepository,
     private val accessTokens: AccessTokens,
-    private val passwordEncoder: PasswordEncoder,
     private val properties: AuthProperties,
+    private val oauthProperties: OAuthProperties,
+    private val identities: OAuthIdentityVerifier,
+    transactionManager: PlatformTransactionManager,
 ) {
     private val clock: Clock = Clock.systemUTC()
-    private val dummyHash: String = encode("dummy-password-not-used")
+    private val transactions = TransactionTemplate(transactionManager)
+    private val newUserTransactions =
+        TransactionTemplate(transactionManager).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }
 
-    @Transactional
-    fun signup(
-        email: String,
-        password: String,
+    fun loginWithProvider(
+        provider: OAuthProvider,
+        request: OAuthLoginRequest,
     ): TokenResponse {
-        val normalized = normalizeEmail(email)
-        if (normalized.length > MAX_EMAIL_LENGTH || !EMAIL.matches(normalized)) {
-            throw AuthRejectedException(HttpStatus.BAD_REQUEST, "email must be a valid email address")
+        if (!oauthProperties.isConfigured(provider)) {
+            throw AuthRejectedException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "${provider.displayName} sign-in is not configured",
+            )
         }
-        validatePassword(password)
-        if (users.findByEmail(normalized) != null) {
-            throw AuthRejectedException(HttpStatus.CONFLICT, EMAIL_TAKEN)
-        }
+        val identity = verify(provider, request)
+        val subject = oauthSubject(identity.providerUserId) ?: throw invalidToken()
         val now = clock.instant()
-        val user =
-            StoredUser(
-                id = UUID.randomUUID(),
-                email = normalized,
-                passwordHash = encode(password),
-                createdAt = now,
-            )
-        try {
-            users.insert(user)
-        } catch (_: DataIntegrityViolationException) {
-            throw AuthRejectedException(HttpStatus.CONFLICT, EMAIL_TAKEN)
-        }
-        val refresh =
-            refreshTokens.insert(
-                userId = user.id,
-                familyId = UUID.randomUUID(),
-                expiresAt = now.plus(properties.refreshTtl),
-                createdAt = now,
-            )
-        return tokenResponse(user, refresh)
-    }
-
-    @Transactional
-    fun login(
-        email: String,
-        password: String,
-    ): TokenResponse {
-        val normalized = normalizeEmail(email)
-        if (normalized.isEmpty() || normalized.length > MAX_EMAIL_LENGTH) {
-            throw AuthRejectedException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN)
-        }
-        val user = users.findByEmail(normalized)
-        val hash = user?.passwordHash ?: dummyHash
-        val matches = passwordEncoder.matches(password, hash)
-        if (user == null || !matches) {
-            throw AuthRejectedException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN)
-        }
-        val now = clock.instant()
-        val refresh =
-            refreshTokens.insert(
-                userId = user.id,
-                familyId = UUID.randomUUID(),
-                expiresAt = now.plus(properties.refreshTtl),
-                createdAt = now,
-            )
-        return tokenResponse(user, refresh)
+        return checkNotNull(
+            transactions.execute {
+                val user = findOrCreate(provider, subject, identity, request.name, now)
+                val refresh =
+                    refreshTokens.insert(
+                        userId = user.id,
+                        familyId = UUID.randomUUID(),
+                        expiresAt = now.plus(properties.refreshTtl),
+                        createdAt = now,
+                    )
+                tokenResponse(user, refresh)
+            },
+        ) { "oauth login transaction returned null" }
     }
 
     // Reuse detection revokes the family and then rejects. That update must commit.
@@ -137,6 +112,96 @@ class AuthService(
         return user.toResponse()
     }
 
+    private fun verify(
+        provider: OAuthProvider,
+        request: OAuthLoginRequest,
+    ): OAuthIdentity =
+        try {
+            identities.verify(provider, request, oauthProperties.clientIds(provider))
+        } catch (_: OAuthTokenRejectedException) {
+            throw invalidToken()
+        } catch (ex: OAuthProviderUnavailableException) {
+            log.warn("{} sign-in is unavailable ({})", provider.displayName, ex.javaClass.simpleName)
+            throw AuthRejectedException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "${provider.displayName} sign-in is unavailable",
+            )
+        }
+
+    private fun findOrCreate(
+        provider: OAuthProvider,
+        subject: String,
+        identity: OAuthIdentity,
+        requestedName: String?,
+        now: Instant,
+    ): StoredUser {
+        val email = oauthEmail(identity.email)
+        val providerNickname = oauthNickname(identity.nickname)
+        val existing = socialAccounts.find(provider, subject)
+        if (existing != null) {
+            return updateExisting(provider, existing, email, providerNickname, now)
+        }
+        val nickname =
+            if (provider == OAuthProvider.APPLE) {
+                oauthNickname(requestedName) ?: providerNickname
+            } else {
+                providerNickname
+            }
+        val user =
+            StoredUser(
+                id = UUID.randomUUID(),
+                email = email,
+                nickname = nickname,
+                createdAt = now,
+            )
+        val account =
+            StoredSocialAccount(
+                id = UUID.randomUUID(),
+                userId = user.id,
+                provider = provider.path,
+                providerUserId = subject,
+                createdAt = now,
+                updatedAt = now,
+            )
+        // The insert commits on its own. A concurrent login that loses the unique
+        // (provider, provider user id) race rolls that transaction back, and this
+        // one loads the row that won. Catching the failure in the outer transaction
+        // would mark it rollback-only and drop the refresh token.
+        try {
+            newUserTransactions.execute {
+                users.insert(user)
+                socialAccounts.insert(account)
+                null
+            }
+        } catch (_: DataIntegrityViolationException) {
+            val raced = socialAccounts.find(provider, subject) ?: throw couldNotCreate()
+            return users.findById(raced.userId) ?: throw couldNotCreate()
+        }
+        return user
+    }
+
+    private fun updateExisting(
+        provider: OAuthProvider,
+        account: StoredSocialAccount,
+        email: String?,
+        providerNickname: String?,
+        now: Instant,
+    ): StoredUser {
+        val current = users.findById(account.userId) ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
+        val nickname =
+            if (provider == OAuthProvider.APPLE) {
+                current.nickname
+            } else {
+                providerNickname ?: current.nickname
+            }
+        val updatedEmail = email ?: current.email
+        if (updatedEmail != current.email || nickname != current.nickname) {
+            users.updateProfile(current.id, updatedEmail, nickname)
+        }
+        socialAccounts.touch(account.id, now)
+        return current.copy(email = updatedEmail, nickname = nickname)
+    }
+
     private fun tokenResponse(
         user: StoredUser,
         refreshToken: String,
@@ -149,33 +214,17 @@ class AuthService(
             user = user.toResponse(),
         )
 
-    private fun normalizeEmail(email: String): String = email.trim().lowercase(Locale.ROOT)
+    private fun StoredUser.toResponse(): UserResponse = UserResponse(id = id, email = email, nickname = nickname, createdAt = createdAt)
 
-    private fun encode(password: String): String = checkNotNull(passwordEncoder.encode(password)) { "password encoder returned null" }
-
-    private fun validatePassword(password: String) {
-        if (password.length !in PASSWORD_MIN..PASSWORD_MAX ||
-            password.toByteArray(Charsets.UTF_8).size > PASSWORD_MAX
-        ) {
-            throw AuthRejectedException(
-                HttpStatus.BAD_REQUEST,
-                "password must be between $PASSWORD_MIN and $PASSWORD_MAX characters",
-            )
-        }
-    }
+    private fun invalidToken(): AuthRejectedException = AuthRejectedException(HttpStatus.UNAUTHORIZED, INVALID_OAUTH)
 
     private fun invalidRefresh(): AuthRejectedException = AuthRejectedException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid")
 
-    private fun StoredUser.toResponse(): UserResponse = UserResponse(id = id, email = email, createdAt = createdAt)
+    private fun couldNotCreate(): AuthRejectedException = AuthRejectedException(HttpStatus.CONFLICT, "Could not create the account")
 
     private companion object {
-        const val EMAIL_TAKEN = "Email is already registered"
-        const val INVALID_LOGIN = "Invalid email or password"
+        const val INVALID_OAUTH = "OAuth token is invalid"
         const val AUTH_REQUIRED = "Authentication is required"
-        const val MAX_EMAIL_LENGTH = 320
-        const val PASSWORD_MIN = 8
-        const val PASSWORD_MAX = 72
-        val EMAIL = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
         val log = LoggerFactory.getLogger(AuthService::class.java)
     }
 }

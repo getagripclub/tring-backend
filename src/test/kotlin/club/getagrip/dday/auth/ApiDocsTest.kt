@@ -11,7 +11,6 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.test.context.ActiveProfiles
 import tools.jackson.databind.json.JsonMapper
 import java.util.Base64
-import java.util.UUID
 
 private const val DOCS_USER = "docs-admin"
 private const val DOCS_PASSWORD = "docs-password"
@@ -48,20 +47,11 @@ class ApiDocsLocalProfileTest {
         assertThat(scheme.path("type").asString()).isEqualTo("http")
         assertThat(scheme.path("scheme").asString()).isEqualTo("bearer")
         assertThat(scheme.path("bearerFormat").asString()).isEqualTo("JWT")
-        assertThat(
-            root
-                .path("paths")
-                .path("/auth/signup")
-                .path("post")
-                .isObject,
-        ).isTrue()
-        assertThat(
-            root
-                .path("paths")
-                .path("/auth/login")
-                .path("post")
-                .isObject,
-        ).isTrue()
+        val oauth = root.path("paths").path("/auth/oauth/{provider}").path("post")
+        assertThat(oauth.isObject).isTrue()
+        assertThat(oauth.path("description").asString()).contains("id_token").contains("access_token")
+        assertThat(root.path("paths").path("/auth/signup").isObject).isFalse()
+        assertThat(root.path("paths").path("/auth/login").isObject).isFalse()
         assertThat(
             root
                 .path("paths")
@@ -253,9 +243,8 @@ class ApiDocsEnvFlagTest {
         assertThat(http.get("/users/me").status).isEqualTo(401)
         assertThat(http.getAuthorized("/users/me", docsBasic(DOCS_USER, DOCS_PASSWORD)).status).isEqualTo(401)
 
-        val email = "user-${UUID.randomUUID()}@example.com"
-        val created = http.post("/auth/signup", """{"email":"$email","password":"a-long-password"}""")
-        assertThat(created.status).isEqualTo(201)
+        val created = http.post("/auth/oauth/google", oauthLoginJson("docs-user", "docs-user@example.com"))
+        assertThat(created.status).isEqualTo(200)
         val accessToken = mapper.readTree(created.body).path("accessToken").asString()
         assertThat(http.get("/users/me", accessToken).status).isEqualTo(200)
         assertThat(http.get("/users/me", DOCS_PASSWORD).status).isEqualTo(401)

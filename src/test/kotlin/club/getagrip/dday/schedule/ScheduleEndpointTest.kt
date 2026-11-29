@@ -2,6 +2,7 @@ package club.getagrip.dday.schedule
 
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
+import club.getagrip.dday.auth.oauthLoginJson
 import club.getagrip.dday.holiday.HolidayRepository
 import club.getagrip.dday.holiday.KoreanHoliday
 import club.getagrip.dday.holiday.SpecialDaySource
@@ -33,14 +34,15 @@ class ScheduleEndpointTest(
     fun clear() {
         jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
+        jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
         jdbc.sql("DELETE FROM holiday").update()
     }
 
     @Test
     fun `a month includes the callers boundary ddays and every special day`() {
-        val user = signup()
-        val other = signup()
+        val user = signIn()
+        val other = signIn()
         create(user, "Adjacent", "2024-01-31")
         create(user, "Start", "2024-02-01")
         create(user, "Leap", "2024-02-29")
@@ -129,7 +131,7 @@ class ScheduleEndpointTest(
 
     @Test
     fun `december keeps the first and last day and drops the adjacent months`() {
-        val user = signup()
+        val user = signIn()
         create(user, "November", "2026-11-30")
         create(user, "NewYearEve", "2026-12-31")
         create(user, "First", "2026-12-01")
@@ -187,7 +189,7 @@ class ScheduleEndpointTest(
 
     @Test
     fun `missing and invalid year or month are rejected`() {
-        val user = signup()
+        val user = signIn()
         assertError(http.get("/schedules?month=12", user.access), "year is required")
         assertError(http.get("/schedules?year=2026", user.access), "month is required")
         assertError(http.get("/schedules", user.access), "year is required; month is required")
@@ -214,7 +216,7 @@ class ScheduleEndpointTest(
 
     @Test
     fun `schedules require an access token`() {
-        val user = signup()
+        val user = signIn()
         create(user, "Trip", "2026-12-25")
 
         val missing = http.get("/schedules?year=2026&month=12")
@@ -264,10 +266,10 @@ class ScheduleEndpointTest(
 
     private fun names(node: JsonNode): List<String> = (0 until node.size()).map { index -> node.get(index).path("name").asString() }
 
-    private fun signup(): Session {
-        val email = "user-${UUID.randomUUID()}@example.com"
-        val result = http.post("/auth/signup", """{"email":"$email","password":"$PASSWORD"}""")
-        assertThat(result.status).isEqualTo(201)
+    private fun signIn(): Session {
+        val subject = UUID.randomUUID().toString()
+        val result = http.post("/auth/oauth/google", oauthLoginJson(subject, "$subject@example.com"))
+        assertThat(result.status).isEqualTo(200)
         val node = mapper.readTree(result.body)
         return Session(access = node.path("accessToken").asString())
     }
@@ -275,8 +277,4 @@ class ScheduleEndpointTest(
     private data class Session(
         val access: String,
     )
-
-    private companion object {
-        const val PASSWORD = "correct-horse"
-    }
 }

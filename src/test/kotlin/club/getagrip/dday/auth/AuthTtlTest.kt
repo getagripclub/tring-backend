@@ -25,12 +25,8 @@ class AuthTtlTest(
 
     @Test
     fun `access and refresh ttls come from the environment`() {
-        val created =
-            http.post(
-                "/auth/signup",
-                """{"email":"ttl@example.com","password":"correct-horse"}""",
-            )
-        assertThat(created.status).isEqualTo(201)
+        val created = http.post("/auth/oauth/google", oauthLoginJson("ttl-user", "ttl@example.com"))
+        assertThat(created.status).isEqualTo(200)
         assertThat(mapper.readTree(created.body).path("expiresIn").asLong()).isEqualTo(120)
 
         val expiresAt =
