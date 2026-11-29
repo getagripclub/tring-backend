@@ -1,17 +1,20 @@
 package club.getagrip.dday.auth
 
-import java.security.SecureRandom
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 import org.slf4j.LoggerFactory
 import org.springframework.core.env.Environment
 import org.springframework.core.env.Profiles
+import java.security.SecureRandom
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 internal object JwtSigningKeys {
     const val MIN_BYTES = 32
     private const val ALGORITHM = "HmacSHA256"
 
-    fun resolve(environment: Environment, configured: String): SecretKey {
+    fun resolve(
+        environment: Environment,
+        configured: String,
+    ): SecretKey {
         val secret = configured.trim()
         if (secret.isEmpty()) {
             if (environment.acceptsProfiles(Profiles.of("prod"))) {

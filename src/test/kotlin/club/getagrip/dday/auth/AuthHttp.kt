@@ -10,34 +10,57 @@ internal data class HttpResult(
     val setCookie: String?,
 )
 
-internal class AuthHttp(port: Int) {
+internal class AuthHttp(
+    port: Int,
+) {
     private val http = RestClient.builder().baseUrl("http://127.0.0.1:$port").build()
 
-    fun get(path: String, token: String? = null): HttpResult = exchange(HttpMethod.GET, path, null, token)
+    fun get(
+        path: String,
+        token: String? = null,
+    ): HttpResult = exchange(HttpMethod.GET, path, null, token)
 
-    fun post(path: String, json: String? = null, token: String? = null): HttpResult =
-        exchange(HttpMethod.POST, path, json, token)
+    fun post(
+        path: String,
+        json: String? = null,
+        token: String? = null,
+    ): HttpResult = exchange(HttpMethod.POST, path, json, token)
 
-    fun put(path: String, json: String, token: String? = null): HttpResult =
-        exchange(HttpMethod.PUT, path, json, token)
+    fun put(
+        path: String,
+        json: String,
+        token: String? = null,
+    ): HttpResult = exchange(HttpMethod.PUT, path, json, token)
 
-    fun patch(path: String, json: String, token: String? = null): HttpResult =
-        exchange(HttpMethod.PATCH, path, json, token)
+    fun patch(
+        path: String,
+        json: String,
+        token: String? = null,
+    ): HttpResult = exchange(HttpMethod.PATCH, path, json, token)
 
-    fun delete(path: String, token: String? = null): HttpResult =
-        exchange(HttpMethod.DELETE, path, null, token)
+    fun delete(
+        path: String,
+        token: String? = null,
+    ): HttpResult = exchange(HttpMethod.DELETE, path, null, token)
 
-    private fun exchange(method: HttpMethod, path: String, json: String?, token: String?): HttpResult {
-        val request = http.method(method)
-            .uri(path)
-            .headers { headers ->
-                if (json != null) {
-                    headers.contentType = MediaType.APPLICATION_JSON
+    private fun exchange(
+        method: HttpMethod,
+        path: String,
+        json: String?,
+        token: String?,
+    ): HttpResult {
+        val request =
+            http
+                .method(method)
+                .uri(path)
+                .headers { headers ->
+                    if (json != null) {
+                        headers.contentType = MediaType.APPLICATION_JSON
+                    }
+                    if (token != null) {
+                        headers.set("Authorization", "Bearer $token")
+                    }
                 }
-                if (token != null) {
-                    headers.set("Authorization", "Bearer $token")
-                }
-            }
         val specified = if (json != null) request.body(json) else request
         return specified.exchange { _, response ->
             HttpResult(

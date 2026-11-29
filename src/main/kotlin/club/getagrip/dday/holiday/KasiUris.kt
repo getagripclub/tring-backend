@@ -33,15 +33,16 @@ object KasiUris {
         month: Int?,
         pageNo: Int,
         numOfRows: Int,
-    ): URI = operationUri(
-        operation = KasiOperation.REST,
-        baseUrl = baseUrl,
-        serviceKey = serviceKey,
-        year = year,
-        month = month,
-        pageNo = pageNo,
-        numOfRows = numOfRows,
-    )
+    ): URI =
+        operationUri(
+            operation = KasiOperation.REST,
+            baseUrl = baseUrl,
+            serviceKey = serviceKey,
+            year = year,
+            month = month,
+            pageNo = pageNo,
+            numOfRows = numOfRows,
+        )
 
     fun operationUri(
         operation: KasiOperation,
@@ -53,20 +54,20 @@ object KasiUris {
         numOfRows: Int,
     ): URI {
         val encodedKey = encodeQueryComponent(normalizeServiceKey(serviceKey))
-        val query = buildString {
-            append("serviceKey=").append(encodedKey)
-            append("&solYear=").append(year)
-            if (month != null) {
-                append("&solMonth=").append(month.toString().padStart(2, '0'))
+        val query =
+            buildString {
+                append("serviceKey=").append(encodedKey)
+                append("&solYear=").append(year)
+                if (month != null) {
+                    append("&solMonth=").append(month.toString().padStart(2, '0'))
+                }
+                append("&numOfRows=").append(numOfRows)
+                append("&pageNo=").append(pageNo)
+                append("&_type=json")
             }
-            append("&numOfRows=").append(numOfRows)
-            append("&pageNo=").append(pageNo)
-            append("&_type=json")
-        }
         val base = baseUrl.trim().trimEnd('/')
         return URI.create("$base/${operation.path}?$query")
     }
 
-    private fun encodeQueryComponent(value: String): String =
-        URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+    private fun encodeQueryComponent(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
 }

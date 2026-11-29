@@ -52,7 +52,10 @@ class DdaySortTest {
         assertBadSize { requirePageSize(-5) }
     }
 
-    private fun assertBad(raw: List<String>, message: String) {
+    private fun assertBad(
+        raw: List<String>,
+        message: String,
+    ) {
         assertThatThrownBy { parseDdaySort(raw) }
             .isInstanceOf(AuthRejectedException::class.java)
             .hasMessage(message)

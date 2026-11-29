@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.spring)
     alias(libs.plugins.spring.boot)
     alias(libs.plugins.spring.dependency.management)
+    alias(libs.plugins.spotless)
 }
 
 group = "club.getagrip"
@@ -41,4 +42,50 @@ kotlin {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+spotless {
+    val ktlintEditorConfig =
+        mapOf<String, Any>(
+            "ktlint_code_style" to "ktlint_official",
+        )
+    val ktlintVersion = libs.versions.ktlint.get()
+    kotlin {
+        target("src/**/*.kt")
+        ktlint(ktlintVersion).editorConfigOverride(ktlintEditorConfig)
+    }
+    kotlinGradle {
+        target("*.gradle.kts")
+        ktlint(ktlintVersion).editorConfigOverride(ktlintEditorConfig)
+    }
+    // Whitespace only. Flyway migrations are excluded: editing an applied file changes its checksum.
+    format("misc") {
+        target(
+            "*.yml",
+            "*.yaml",
+            "**/*.yml",
+            "**/*.yaml",
+            ".github/**/*.yml",
+            ".github/**/*.yaml",
+            "*.sql",
+            "**/*.sql",
+        )
+        targetExclude(
+            "**/build/**",
+            ".gradle/**",
+            "src/main/resources/db/migration/**",
+        )
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+    // Markdown keeps trailing spaces (two spaces are a line break). Only the final newline is enforced.
+    format("markdown") {
+        target("*.md", "**/*.md")
+        targetExclude("**/build/**")
+        endWithNewline()
+    }
+}
+
+tasks.named("check") {
+    dependsOn(tasks.named("spotlessCheck"))
 }

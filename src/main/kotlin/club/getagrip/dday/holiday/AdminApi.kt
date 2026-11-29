@@ -3,14 +3,14 @@ package club.getagrip.dday.holiday
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import org.slf4j.LoggerFactory
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 @ConfigurationProperties(prefix = "dday.admin")
 class AdminProperties {
@@ -20,7 +20,10 @@ class AdminProperties {
 }
 
 object AdminTokens {
-    fun matches(expected: String, presented: String?): Boolean {
+    fun matches(
+        expected: String,
+        presented: String?,
+    ): Boolean {
         val actual = presented ?: ""
         val expectedHash = sha256(expected)
         val actualHash = sha256(actual)
@@ -38,16 +41,14 @@ object AdminTokens {
         return parts[1].trim().ifEmpty { null }
     }
 
-    private fun sha256(value: String): ByteArray =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
+    private fun sha256(value: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
 }
 
 @Component
 class AdminApiFilter(
     private val properties: AdminProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        !request.requestURI.startsWith("/admin/")
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean = !request.requestURI.startsWith("/admin/")
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -67,7 +68,11 @@ class AdminApiFilter(
         filterChain.doFilter(request, response)
     }
 
-    private fun write(response: HttpServletResponse, status: Int, message: String) {
+    private fun write(
+        response: HttpServletResponse,
+        status: Int,
+        message: String,
+    ) {
         response.status = status
         response.characterEncoding = StandardCharsets.UTF_8.name()
         response.contentType = "application/json"

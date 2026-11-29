@@ -6,8 +6,6 @@ import club.getagrip.dday.holiday.HolidayRepository
 import club.getagrip.dday.holiday.KoreanHoliday
 import club.getagrip.dday.holiday.SpecialDaySource
 import club.getagrip.dday.holiday.replaceYear
-import java.time.Instant
-import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -17,6 +15,8 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ScheduleEndpointTest(
@@ -84,9 +84,27 @@ class ScheduleEndpointTest(
         assertThat(constitution.path("isHoliday").isBoolean).isTrue()
         assertThat(constitution.path("isHoliday").booleanValue()).isFalse()
         assertThat(constitution.path("kind").asString()).isEqualTo("national")
-        assertThat(february.path("holidays").get(1).path("kind").asString()).isEqualTo("anniversary")
-        assertThat(february.path("holidays").get(1).path("isHoliday").booleanValue()).isFalse()
-        assertThat(february.path("holidays").get(2).path("kind").asString()).isEqualTo("national")
+        assertThat(
+            february
+                .path("holidays")
+                .get(1)
+                .path("kind")
+                .asString(),
+        ).isEqualTo("anniversary")
+        assertThat(
+            february
+                .path("holidays")
+                .get(1)
+                .path("isHoliday")
+                .booleanValue(),
+        ).isFalse()
+        assertThat(
+            february
+                .path("holidays")
+                .get(2)
+                .path("kind")
+                .asString(),
+        ).isEqualTo("national")
         val leapDay = february.path("holidays").get(3)
         assertThat(leapDay.path("kind").asString()).isEqualTo("rest")
         assertThat(leapDay.path("isHoliday").booleanValue()).isTrue()
@@ -135,10 +153,34 @@ class ScheduleEndpointTest(
         assertThat(names(body.path("ddays"))).containsExactly("First", "NewYearEve")
         assertThat(names(body.path("holidays"))).containsExactly("Opening", "Christmas", "Closing")
         assertThat(dates(body.path("holidays"))).containsExactly("2026-12-01", "2026-12-25", "2026-12-31")
-        assertThat(body.path("holidays").get(0).path("kind").asString()).isEqualTo("anniversary")
-        assertThat(body.path("holidays").get(1).path("isHoliday").booleanValue()).isTrue()
-        assertThat(body.path("holidays").get(2).path("kind").asString()).isEqualTo("national")
-        assertThat(body.path("holidays").get(2).path("isHoliday").booleanValue()).isFalse()
+        assertThat(
+            body
+                .path("holidays")
+                .get(0)
+                .path("kind")
+                .asString(),
+        ).isEqualTo("anniversary")
+        assertThat(
+            body
+                .path("holidays")
+                .get(1)
+                .path("isHoliday")
+                .booleanValue(),
+        ).isTrue()
+        assertThat(
+            body
+                .path("holidays")
+                .get(2)
+                .path("kind")
+                .asString(),
+        ).isEqualTo("national")
+        assertThat(
+            body
+                .path("holidays")
+                .get(2)
+                .path("isHoliday")
+                .booleanValue(),
+        ).isFalse()
         assertThat(body.toString()).doesNotContain("November")
         assertThat(body.toString()).doesNotContain("NextYear")
     }
@@ -186,31 +228,41 @@ class ScheduleEndpointTest(
         assertThat(body.path("holidays").size()).isZero()
     }
 
-    private fun schedule(year: Int, month: Int, token: String): JsonNode {
+    private fun schedule(
+        year: Int,
+        month: Int,
+        token: String,
+    ): JsonNode {
         val result = http.get("/schedules?year=$year&month=$month", token)
         assertThat(result.status).isEqualTo(200)
         return mapper.readTree(result.body)
     }
 
-    private fun create(session: Session, name: String, date: String) {
-        val created = http.post(
-            "/ddays",
-            """{"name":${mapper.writeValueAsString(name)},"date":"$date"}""",
-            session.access,
-        )
+    private fun create(
+        session: Session,
+        name: String,
+        date: String,
+    ) {
+        val created =
+            http.post(
+                "/ddays",
+                """{"name":${mapper.writeValueAsString(name)},"date":"$date"}""",
+                session.access,
+            )
         assertThat(created.status).isEqualTo(201)
     }
 
-    private fun assertError(result: HttpResult, message: String) {
+    private fun assertError(
+        result: HttpResult,
+        message: String,
+    ) {
         assertThat(result.status).isEqualTo(400)
         assertThat(mapper.readTree(result.body).path("error").asString()).isEqualTo(message)
     }
 
-    private fun dates(node: JsonNode): List<String> =
-        (0 until node.size()).map { index -> node.get(index).path("date").asString() }
+    private fun dates(node: JsonNode): List<String> = (0 until node.size()).map { index -> node.get(index).path("date").asString() }
 
-    private fun names(node: JsonNode): List<String> =
-        (0 until node.size()).map { index -> node.get(index).path("name").asString() }
+    private fun names(node: JsonNode): List<String> = (0 until node.size()).map { index -> node.get(index).path("name").asString() }
 
     private fun signup(): Session {
         val email = "user-${UUID.randomUUID()}@example.com"
@@ -220,7 +272,9 @@ class ScheduleEndpointTest(
         return Session(access = node.path("accessToken").asString())
     }
 
-    private data class Session(val access: String)
+    private data class Session(
+        val access: String,
+    )
 
     private companion object {
         const val PASSWORD = "correct-horse"

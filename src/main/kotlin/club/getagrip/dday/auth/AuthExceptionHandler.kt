@@ -16,9 +16,11 @@ class AuthExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun invalid(ex: MethodArgumentNotValidException): ResponseEntity<Map<String, String>> {
-        val message = ex.bindingResult.fieldErrors.joinToString("; ") { error ->
-            "${error.field} ${error.defaultMessage ?: "is invalid"}"
-        }.ifBlank { "Request is invalid" }
+        val message =
+            ex.bindingResult.fieldErrors
+                .joinToString("; ") { error ->
+                    "${error.field} ${error.defaultMessage ?: "is invalid"}"
+                }.ifBlank { "Request is invalid" }
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(mapOf("error" to message))
     }
 

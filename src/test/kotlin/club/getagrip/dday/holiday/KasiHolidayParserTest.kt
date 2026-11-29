@@ -101,9 +101,10 @@ class KasiHolidayParserTest {
 
     @Test
     fun `no-data result code is an empty page`() {
-        val body = """
+        val body =
+            """
             {"response":{"header":{"resultCode":"03","resultMsg":"NODATA_ERROR"},"body":{}}}
-        """.trimIndent()
+            """.trimIndent()
 
         val page = parser.parse(body)
 
@@ -113,7 +114,8 @@ class KasiHolidayParserTest {
 
     @Test
     fun `locdate and seq may be strings`() {
-        val body = """
+        val body =
+            """
             {
               "response": {
                 "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
@@ -133,7 +135,7 @@ class KasiHolidayParserTest {
                 }
               }
             }
-        """.trimIndent()
+            """.trimIndent()
 
         assertThat(parser.parse(body).items).containsExactly(
             KoreanHoliday(20260101, 1, "신정", true, "01"),

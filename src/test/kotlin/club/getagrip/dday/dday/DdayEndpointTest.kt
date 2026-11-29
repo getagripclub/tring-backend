@@ -2,9 +2,6 @@ package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
-import java.time.Instant
-import java.time.LocalDate
-import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -14,6 +11,9 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DdayEndpointTest(
@@ -38,11 +38,12 @@ class DdayEndpointTest(
         assertEmptyPage(http.get("/ddays", user.access).body)
 
         val ignoredId = UUID.randomUUID()
-        val created = http.post(
-            "/ddays",
-            """{"id":"$ignoredId","name":"  설날  ","date":"2026-02-17"}""",
-            user.access,
-        )
+        val created =
+            http.post(
+                "/ddays",
+                """{"id":"$ignoredId","name":"  설날  ","date":"2026-02-17"}""",
+                user.access,
+            )
         assertThat(created.status).isEqualTo(201)
         val item = mapper.readTree(created.body)
         val id = UUID.fromString(item.path("id").asString())
@@ -186,7 +187,10 @@ class DdayEndpointTest(
         assertThat(count("dday")).isEqualTo(1)
     }
 
-    private fun assertError(result: HttpResult, message: String) {
+    private fun assertError(
+        result: HttpResult,
+        message: String,
+    ) {
         assertThat(result.status).isEqualTo(400)
         assertThat(errorOf(result.body)).isEqualTo(message)
     }
@@ -208,8 +212,10 @@ class DdayEndpointTest(
         assertThat(page.path("hasNext").asBoolean()).isFalse()
     }
 
-    private fun body(name: String, date: String): String =
-        """{"name":${mapper.writeValueAsString(name)},"date":"$date"}"""
+    private fun body(
+        name: String,
+        date: String,
+    ): String = """{"name":${mapper.writeValueAsString(name)},"date":"$date"}"""
 
     private fun signup(): Session {
         val email = "user-${UUID.randomUUID()}@example.com"
@@ -223,21 +229,25 @@ class DdayEndpointTest(
     }
 
     private fun ownerOf(id: UUID): UUID =
-        jdbc.sql("SELECT user_id FROM dday WHERE id = :id")
+        jdbc
+            .sql("SELECT user_id FROM dday WHERE id = :id")
             .param("id", id)
             .query(UUID::class.java)
             .single()
 
     private fun storedDate(id: UUID): LocalDate =
-        jdbc.sql("SELECT target_date FROM dday WHERE id = :id")
+        jdbc
+            .sql("SELECT target_date FROM dday WHERE id = :id")
             .param("id", id)
             .query(LocalDate::class.java)
             .single()
 
-    private fun count(table: String): Long =
-        jdbc.sql("SELECT COUNT(*) FROM $table").query(Long::class.java).single()
+    private fun count(table: String): Long = jdbc.sql("SELECT COUNT(*) FROM $table").query(Long::class.java).single()
 
-    private data class Session(val access: String, val id: UUID)
+    private data class Session(
+        val access: String,
+        val id: UUID,
+    )
 
     private companion object {
         const val PASSWORD = "correct-horse"

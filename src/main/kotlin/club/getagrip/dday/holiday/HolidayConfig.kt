@@ -1,15 +1,15 @@
 package club.getagrip.dday.holiday
 
-import java.net.http.HttpClient
-import java.time.Clock
-import java.time.Duration
-import java.time.ZoneId
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.web.client.RestClient
+import java.net.http.HttpClient
+import java.time.Clock
+import java.time.Duration
+import java.time.ZoneId
 
 @Configuration
 @EnableScheduling
@@ -28,20 +28,23 @@ class HolidayConfig {
 
     @Bean
     fun kasiRestClient(): RestClient {
-        val httpClient = HttpClient.newBuilder()
-            .connectTimeout(CONNECT_TIMEOUT)
-            .build()
+        val httpClient =
+            HttpClient
+                .newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .build()
         val requestFactory = JdkClientHttpRequestFactory(httpClient)
         requestFactory.setReadTimeout(READ_TIMEOUT)
         return RestClient.builder().requestFactory(requestFactory).build()
     }
 
     @Bean
-    fun kasiRetryPause(): RetryPause = RetryPause { delay ->
-        if (!delay.isZero && !delay.isNegative) {
-            Thread.sleep(delay.toMillis())
+    fun kasiRetryPause(): RetryPause =
+        RetryPause { delay ->
+            if (!delay.isZero && !delay.isNegative) {
+                Thread.sleep(delay.toMillis())
+            }
         }
-    }
 
     private companion object {
         val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(3)

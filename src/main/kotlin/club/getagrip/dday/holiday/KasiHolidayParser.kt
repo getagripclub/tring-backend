@@ -1,17 +1,17 @@
 package club.getagrip.dday.holiday
 
-import java.io.StringReader
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 import org.springframework.stereotype.Component
 import org.w3c.dom.Document
 import org.xml.sax.InputSource
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.io.StringReader
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 @Component
 class KasiHolidayParser(
@@ -26,11 +26,12 @@ class KasiHolidayParser(
         if (trimmed.startsWith("<")) {
             throw KasiApiException(KasiXmlErrors.describe(trimmed))
         }
-        val root = try {
-            mapper.readTree(trimmed)
-        } catch (ex: JacksonException) {
-            throw KasiApiException("KASI holiday API returned a response that is not JSON", ex)
-        }
+        val root =
+            try {
+                mapper.readTree(trimmed)
+            } catch (ex: JacksonException) {
+                throw KasiApiException("KASI holiday API returned a response that is not JSON", ex)
+            }
         val serviceResponse = root.path("OpenAPI_ServiceResponse")
         if (!serviceResponse.isMissingNode && !serviceResponse.isNull) {
             throw KasiApiException(serviceError(serviceResponse.path("cmmMsgHeader")))
@@ -43,21 +44,23 @@ class KasiHolidayParser(
         }
         if (resultCode != "00") {
             val detail = resultMsg.ifBlank { "unexpected response" }
-            val message = if (resultCode.isBlank()) {
-                "KASI response is missing resultCode: $detail"
-            } else {
-                "KASI API error $resultCode: $detail"
-            }
+            val message =
+                if (resultCode.isBlank()) {
+                    "KASI response is missing resultCode: $detail"
+                } else {
+                    "KASI API error $resultCode: $detail"
+                }
             throw KasiApiException(message)
         }
         val bodyNode = root.path("response").path("body")
         val items = parseItems(bodyNode.path("items"))
         val totalNode = bodyNode.path("totalCount")
-        val totalCount = if (totalNode.isMissingNode || totalNode.isNull) {
-            items.size
-        } else {
-            totalNode.asInt(items.size)
-        }
+        val totalCount =
+            if (totalNode.isMissingNode || totalNode.isNull) {
+                items.size
+            } else {
+                totalNode.asInt(items.size)
+            }
         return KasiHolidayPage(
             items = items,
             pageNo = bodyNode.path("pageNo").asInt(1),
@@ -83,12 +86,13 @@ class KasiHolidayParser(
         return parseItemField(items.path("item"))
     }
 
-    private fun parseItemField(item: JsonNode): List<KoreanHoliday> = when {
-        item.isMissingNode || item.isNull -> emptyList()
-        item.isObject -> listOf(parseItem(item))
-        item.isArray -> (0 until item.size()).map { index -> parseItem(item.get(index)) }
-        else -> throw KasiApiException("KASI item field had an unexpected shape")
-    }
+    private fun parseItemField(item: JsonNode): List<KoreanHoliday> =
+        when {
+            item.isMissingNode || item.isNull -> emptyList()
+            item.isObject -> listOf(parseItem(item))
+            item.isArray -> (0 until item.size()).map { index -> parseItem(item.get(index)) }
+            else -> throw KasiApiException("KASI item field had an unexpected shape")
+        }
 
     private fun parseItem(node: JsonNode): KoreanHoliday {
         if (!node.isObject) {
@@ -100,11 +104,18 @@ class KasiHolidayParser(
         } catch (ex: DateTimeParseException) {
             throw KasiApiException("KASI item has invalid locdate $locdate", ex)
         }
-        val isHoliday = when (node.path("isHoliday").asString("").trim().uppercase()) {
-            "Y" -> true
-            "N" -> false
-            else -> throw KasiApiException("KASI item has invalid isHoliday")
-        }
+        val isHoliday =
+            when (
+                node
+                    .path("isHoliday")
+                    .asString("")
+                    .trim()
+                    .uppercase()
+            ) {
+                "Y" -> true
+                "N" -> false
+                else -> throw KasiApiException("KASI item has invalid isHoliday")
+            }
         val dateName = node.path("dateName").asString("").trim()
         if (dateName.isEmpty()) {
             throw KasiApiException("KASI item is missing dateName")
@@ -123,14 +134,31 @@ class KasiHolidayParser(
     }
 
     private fun serviceError(header: JsonNode): String {
-        val code = header.path("returnReasonCode").asString("").trim().ifBlank { null }
-        val message = header.path("returnAuthMsg").asString("").trim().ifBlank { null }
-            ?: header.path("errMsg").asString("").trim().ifBlank { null }
-            ?: "service error"
+        val code =
+            header
+                .path("returnReasonCode")
+                .asString("")
+                .trim()
+                .ifBlank { null }
+        val message =
+            header
+                .path("returnAuthMsg")
+                .asString("")
+                .trim()
+                .ifBlank { null }
+                ?: header
+                    .path("errMsg")
+                    .asString("")
+                    .trim()
+                    .ifBlank { null }
+                ?: "service error"
         return if (code == null) "KASI API error: $message" else "KASI API error $code: $message"
     }
 
-    private fun intField(node: JsonNode, field: String): Int {
+    private fun intField(
+        node: JsonNode,
+        field: String,
+    ): Int {
         val value = node.path(field)
         if (value.isNumber) {
             return value.asInt()
@@ -145,16 +173,18 @@ class KasiHolidayParser(
 
 internal object KasiXmlErrors {
     fun describe(xml: String): String {
-        val document = try {
-            parse(xml)
-        } catch (ex: Exception) {
-            return "KASI API returned XML instead of JSON: ${xml.trim().take(300)}"
-        }
+        val document =
+            try {
+                parse(xml)
+            } catch (ex: Exception) {
+                return "KASI API returned XML instead of JSON: ${xml.trim().take(300)}"
+            }
         val code = text(document, "returnReasonCode") ?: text(document, "resultCode")
-        val message = text(document, "returnAuthMsg")
-            ?: text(document, "resultMsg")
-            ?: text(document, "errMsg")
-            ?: "XML error response"
+        val message =
+            text(document, "returnAuthMsg")
+                ?: text(document, "resultMsg")
+                ?: text(document, "errMsg")
+                ?: "XML error response"
         return if (code.isNullOrBlank()) {
             "KASI API error: $message"
         } else {
@@ -174,11 +204,18 @@ internal object KasiXmlErrors {
         return factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
     }
 
-    private fun text(document: Document, tag: String): String? {
+    private fun text(
+        document: Document,
+        tag: String,
+    ): String? {
         val nodes = document.getElementsByTagName(tag)
         if (nodes.length == 0) {
             return null
         }
-        return nodes.item(0).textContent.trim().ifBlank { null }
+        return nodes
+            .item(0)
+            .textContent
+            .trim()
+            .ifBlank { null }
     }
 }

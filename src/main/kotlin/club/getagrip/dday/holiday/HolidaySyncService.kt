@@ -1,9 +1,9 @@
 package club.getagrip.dday.holiday
 
-import java.time.Clock
-import java.time.Year
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Year
 
 @Service
 class HolidaySyncService(
@@ -52,10 +52,12 @@ class HolidaySyncService(
         }
     }
 
-    private fun fetchYear(year: Int): List<KoreanHoliday> =
-        KasiOperation.entries.flatMap { operation -> fetchOperation(year, operation) }
+    private fun fetchYear(year: Int): List<KoreanHoliday> = KasiOperation.entries.flatMap { operation -> fetchOperation(year, operation) }
 
-    private fun fetchOperation(year: Int, operation: KasiOperation): List<KoreanHoliday> {
+    private fun fetchOperation(
+        year: Int,
+        operation: KasiOperation,
+    ): List<KoreanHoliday> {
         try {
             val yearly = fetchAllPages(operation, year, null)
             if (yearly.isNotEmpty()) {
@@ -77,7 +79,11 @@ class HolidaySyncService(
         }
     }
 
-    private fun fetchAllPages(operation: KasiOperation, year: Int, month: Int?): List<KoreanHoliday> {
+    private fun fetchAllPages(
+        operation: KasiOperation,
+        year: Int,
+        month: Int?,
+    ): List<KoreanHoliday> {
         val items = mutableListOf<KoreanHoliday>()
         var page = 1
         while (page <= MAX_PAGES) {

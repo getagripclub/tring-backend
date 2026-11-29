@@ -1,5 +1,7 @@
 package club.getagrip.dday.auth
 
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.json.JsonMapper
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
@@ -7,8 +9,6 @@ import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.SecretKey
-import tools.jackson.databind.DatabindException
-import tools.jackson.databind.json.JsonMapper
 
 class AccessTokens(
     private val key: SecretKey,
@@ -22,12 +22,13 @@ class AccessTokens(
     fun issue(userId: UUID): String {
         val now = clock.instant()
         val header = encode(mapper.writeValueAsBytes(JwtHeader()))
-        val claims = JwtClaims(
-            sub = userId.toString(),
-            iat = now.epochSecond,
-            exp = now.plus(ttl).epochSecond,
-            jti = UUID.randomUUID().toString(),
-        )
+        val claims =
+            JwtClaims(
+                sub = userId.toString(),
+                iat = now.epochSecond,
+                exp = now.plus(ttl).epochSecond,
+                jti = UUID.randomUUID().toString(),
+            )
         val payload = encode(mapper.writeValueAsBytes(claims))
         val signingInput = "$header.$payload"
         val signature = encode(hmac(signingInput.toByteArray(Charsets.UTF_8)))
@@ -80,7 +81,10 @@ class AccessTokens(
             null
         }
 
-    private fun <T> read(bytes: ByteArray, type: Class<T>): T? =
+    private fun <T> read(
+        bytes: ByteArray,
+        type: Class<T>,
+    ): T? =
         try {
             mapper.readValue(bytes, type)
         } catch (_: DatabindException) {

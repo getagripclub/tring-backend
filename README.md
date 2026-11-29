@@ -207,3 +207,23 @@ In Authorize, paste a user access token to call `/users/me`, `/ddays`, and `/sch
 ```bash
 ./gradlew build
 ```
+
+## 코드 포맷
+
+포맷은 [Spotless](https://github.com/diffplug/spotless) Gradle 플러그인으로 강제합니다. Spotless는 포매터를 Gradle 태스크로 연결하는 도구이고, Kotlin 파일의 스타일 규칙과 자동 수정은 [ktlint](https://github.com/ktlint/ktlint)가 담당합니다. `src/**/*.kt`와 `*.gradle.kts`는 ktlint의 Kotlin 공식 스타일(`ktlint_official`)을 따릅니다. Spotless와 ktlint 버전은 `gradle/libs.versions.toml`에 고정되어 있습니다. `.editorconfig`에 같은 스타일을 적어 두어서 IntelliJ와 vim이 빌드와 같은 들여쓰기, 줄 길이, import 순서를 사용합니다.
+
+YAML과 SQL은 줄 끝 공백과 파일 끝 개행만 맞춥니다. Markdown은 줄 끝 두 칸이 줄바꿈이므로 줄 끝 공백은 건드리지 않고 파일 끝 개행만 맞춥니다. Flyway 마이그레이션(`src/main/resources/db/migration`)은 적용된 파일의 체크섬이 바뀌므로 SQL 포맷 대상에서 빼 두었습니다.
+
+어긋난 포맷을 고치려면:
+
+```bash
+./gradlew spotlessApply
+```
+
+검사만 하려면:
+
+```bash
+./gradlew spotlessCheck
+```
+
+`spotlessCheck`는 포맷이 어긋나면 실패합니다. CI도 테스트 전에 이 태스크를 실행합니다.

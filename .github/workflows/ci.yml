@@ -12,5 +12,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      - name: Check formatting
+        run: ./gradlew spotlessCheck --no-daemon
       - name: Build
         run: ./gradlew build --no-daemon

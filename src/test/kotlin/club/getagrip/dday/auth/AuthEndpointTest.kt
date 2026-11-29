@@ -1,8 +1,5 @@
 package club.getagrip.dday.auth
 
-import java.time.Duration
-import java.time.Instant
-import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -12,6 +9,9 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -53,9 +53,10 @@ class AuthEndpointTest(
         val storedHash = jdbc.sql("SELECT token_hash FROM refresh_token").query(String::class.java).single()
         assertThat(storedHash).hasSize(64)
         assertThat(storedHash).isNotEqualTo(signup.path("refreshToken").asString())
-        val expiresAt = Instant.ofEpochMilli(
-            jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
-        )
+        val expiresAt =
+            Instant.ofEpochMilli(
+                jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
+            )
         val expected = Instant.now().plus(Duration.ofDays(14))
         assertThat(expiresAt).isBetween(expected.minus(Duration.ofMinutes(2)), expected.plus(Duration.ofMinutes(2)))
 
@@ -76,8 +77,13 @@ class AuthEndpointTest(
     fun `email is stored in lowercase and cannot be registered twice`() {
         val created = http.post("/auth/signup", account("Person@Example.com", PASSWORD))
         assertThat(created.status).isEqualTo(201)
-        assertThat(mapper.readTree(created.body).path("user").path("email").asString())
-            .isEqualTo("person@example.com")
+        assertThat(
+            mapper
+                .readTree(created.body)
+                .path("user")
+                .path("email")
+                .asString(),
+        ).isEqualTo("person@example.com")
 
         val duplicate = http.post("/auth/signup", account("PERSON@example.com", PASSWORD))
         assertThat(duplicate.status).isEqualTo(409)
@@ -186,8 +192,10 @@ class AuthEndpointTest(
         assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
     }
 
-    private fun account(email: String, password: String): String =
-        """{"email":"$email","password":"$password"}"""
+    private fun account(
+        email: String,
+        password: String,
+    ): String = """{"email":"$email","password":"$password"}"""
 
     private fun token(refresh: String): String = """{"refreshToken":"$refresh"}"""
 
@@ -198,13 +206,14 @@ class AuthEndpointTest(
         return Session(mapper.readTree(result.body))
     }
 
-    private fun count(table: String): Long =
-        jdbc.sql("SELECT COUNT(*) FROM $table").query(Long::class.java).single()
+    private fun count(table: String): Long = jdbc.sql("SELECT COUNT(*) FROM $table").query(Long::class.java).single()
 
     private fun countWhere(where: String): Long =
         jdbc.sql("SELECT COUNT(*) FROM refresh_token WHERE $where").query(Long::class.java).single()
 
-    private class Session(node: JsonNode) {
+    private class Session(
+        node: JsonNode,
+    ) {
         val access: String = node.path("accessToken").asString()
         val refresh: String = node.path("refreshToken").asString()
     }

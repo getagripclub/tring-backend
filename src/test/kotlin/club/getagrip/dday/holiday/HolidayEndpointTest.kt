@@ -145,7 +145,10 @@ class HolidayEndpointTest(
 
     private fun post(path: String): HttpResult = exchange(HttpMethod.POST, path)
 
-    private fun exchange(method: HttpMethod, path: String): HttpResult =
+    private fun exchange(
+        method: HttpMethod,
+        path: String,
+    ): HttpResult =
         http.method(method).uri(path).exchange { _, response ->
             HttpResult(
                 status = response.statusCode.value(),
@@ -156,5 +159,8 @@ class HolidayEndpointTest(
     private fun dates(node: tools.jackson.databind.JsonNode): List<String> =
         (0 until node.size()).map { index -> node.get(index).path("date").asString() }
 
-    private data class HttpResult(val status: Int, val body: String)
+    private data class HttpResult(
+        val status: Int,
+        val body: String,
+    )
 }

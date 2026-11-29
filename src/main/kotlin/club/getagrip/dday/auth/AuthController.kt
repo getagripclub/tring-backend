@@ -18,22 +18,27 @@ class AuthController(
 ) {
     @PostMapping("/auth/signup")
     @Operation(summary = "Create an account and start a session")
-    fun signup(@Valid @RequestBody request: SignupRequest): ResponseEntity<TokenResponse> =
-        ResponseEntity.status(HttpStatus.CREATED).body(authService.signup(request.email, request.password))
+    fun signup(
+        @Valid @RequestBody request: SignupRequest,
+    ): ResponseEntity<TokenResponse> = ResponseEntity.status(HttpStatus.CREATED).body(authService.signup(request.email, request.password))
 
     @PostMapping("/auth/login")
     @Operation(summary = "Start a session with email and password")
-    fun login(@Valid @RequestBody request: LoginRequest): TokenResponse =
-        authService.login(request.email, request.password)
+    fun login(
+        @Valid @RequestBody request: LoginRequest,
+    ): TokenResponse = authService.login(request.email, request.password)
 
     @PostMapping("/auth/refresh")
     @Operation(summary = "Rotate the refresh token and issue a new access token")
-    fun refresh(@Valid @RequestBody request: RefreshTokenRequest): TokenResponse =
-        authService.refresh(request.refreshToken)
+    fun refresh(
+        @Valid @RequestBody request: RefreshTokenRequest,
+    ): TokenResponse = authService.refresh(request.refreshToken)
 
     @PostMapping("/auth/logout")
     @Operation(summary = "Delete the presented refresh token")
-    fun logout(@Valid @RequestBody request: RefreshTokenRequest): ResponseEntity<Void> {
+    fun logout(
+        @Valid @RequestBody request: RefreshTokenRequest,
+    ): ResponseEntity<Void> {
         authService.logout(request.refreshToken)
         return ResponseEntity.noContent().build()
     }

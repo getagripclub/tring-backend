@@ -1,7 +1,6 @@
 package club.getagrip.dday.auth
 
 import club.getagrip.dday.DdayApplication
-import java.time.Duration
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -11,6 +10,7 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.mock.env.MockEnvironment
 import org.springframework.web.client.RestClient
+import java.time.Duration
 
 @ExtendWith(OutputCaptureExtension::class)
 class JwtSigningKeyTest {
@@ -72,24 +72,27 @@ class JwtSigningKeyTest {
 
     @Test
     fun `missing secret outside prod starts and can sign up`(output: CapturedOutput) {
-        val app = SpringApplicationBuilder(DdayApplication::class.java).run(
-            "--dday.auth.jwt-secret=",
-            "--server.port=0",
-            "--dday.holidays.scheduling-enabled=false",
-        )
+        val app =
+            SpringApplicationBuilder(DdayApplication::class.java).run(
+                "--dday.auth.jwt-secret=",
+                "--server.port=0",
+                "--dday.holidays.scheduling-enabled=false",
+            )
         try {
             assertThat(output).contains("ephemeral signing key")
             val port = app.environment.getProperty("local.server.port")
-            val response = RestClient.builder()
-                .baseUrl("http://127.0.0.1:$port")
-                .build()
-                .post()
-                .uri("/auth/signup")
-                .header("Content-Type", "application/json")
-                .body("""{"email":"ephemeral@example.com","password":"correct-horse"}""")
-                .exchange { _, incoming ->
-                    incoming.statusCode.value() to (incoming.bodyTo(String::class.java) ?: "")
-                }
+            val response =
+                RestClient
+                    .builder()
+                    .baseUrl("http://127.0.0.1:$port")
+                    .build()
+                    .post()
+                    .uri("/auth/signup")
+                    .header("Content-Type", "application/json")
+                    .body("""{"email":"ephemeral@example.com","password":"correct-horse"}""")
+                    .exchange { _, incoming ->
+                        incoming.statusCode.value() to (incoming.bodyTo(String::class.java) ?: "")
+                    }
             assertThat(response.first).isEqualTo(201)
             assertThat(response.second).contains("accessToken")
         } finally {

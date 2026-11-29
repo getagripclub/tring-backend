@@ -1,8 +1,8 @@
 package club.getagrip.dday.holiday
 
-import java.net.URI
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import java.net.URI
 
 class KasiUrisTest {
     @Test
@@ -22,33 +22,36 @@ class KasiUrisTest {
 
     @Test
     fun `national holidays and anniversaries share the query and use their own paths`() {
-        val rest = KasiUris.operationUri(
-            operation = KasiOperation.REST,
-            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService",
-            serviceKey = "plainKey",
-            year = 2026,
-            month = null,
-            pageNo = 1,
-            numOfRows = 100,
-        )
-        val national = KasiUris.operationUri(
-            operation = KasiOperation.NATIONAL,
-            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/",
-            serviceKey = "plainKey",
-            year = 2026,
-            month = null,
-            pageNo = 1,
-            numOfRows = 100,
-        )
-        val anniversary = KasiUris.operationUri(
-            operation = KasiOperation.ANNIVERSARY,
-            baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService",
-            serviceKey = "plainKey",
-            year = 2026,
-            month = 4,
-            pageNo = 2,
-            numOfRows = 100,
-        )
+        val rest =
+            KasiUris.operationUri(
+                operation = KasiOperation.REST,
+                baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService",
+                serviceKey = "plainKey",
+                year = 2026,
+                month = null,
+                pageNo = 1,
+                numOfRows = 100,
+            )
+        val national =
+            KasiUris.operationUri(
+                operation = KasiOperation.NATIONAL,
+                baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/",
+                serviceKey = "plainKey",
+                year = 2026,
+                month = null,
+                pageNo = 1,
+                numOfRows = 100,
+            )
+        val anniversary =
+            KasiUris.operationUri(
+                operation = KasiOperation.ANNIVERSARY,
+                baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService",
+                serviceKey = "plainKey",
+                year = 2026,
+                month = 4,
+                pageNo = 2,
+                numOfRows = 100,
+            )
 
         assertThat(rest.rawPath).endsWith("/getRestDeInfo")
         assertThat(national.rawPath).endsWith("/getHoliDeInfo")
@@ -69,7 +72,10 @@ class KasiUrisTest {
         assertThat(uri.rawQuery).doesNotContain("solMonth")
     }
 
-    private fun uri(serviceKey: String, month: Int?): URI =
+    private fun uri(
+        serviceKey: String,
+        month: Int?,
+    ): URI =
         KasiUris.restDeInfoUri(
             baseUrl = "https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/",
             serviceKey = serviceKey,

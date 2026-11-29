@@ -1,9 +1,9 @@
 package club.getagrip.dday.holiday
 
-import java.time.Duration
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import java.time.Duration
 
 class KasiRequestRetryTest {
     @Test

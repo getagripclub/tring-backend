@@ -1,8 +1,5 @@
 package club.getagrip.dday.holiday
 
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -16,6 +13,9 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -78,9 +78,15 @@ class HolidaySyncEndpointTest(
         assertThat(years.texts { it.path("year").asInt().toString() }).containsExactly("2026", "2027", "2028")
         assertThat(years.texts { it.path("status").asString() }).containsExactly("updated", "updated", "updated")
         assertThat(kasi.calls.map { it.year }).containsExactly(
-            2026, 2026, 2026,
-            2027, 2027, 2027,
-            2028, 2028, 2028,
+            2026,
+            2026,
+            2026,
+            2027,
+            2027,
+            2027,
+            2028,
+            2028,
+            2028,
         )
     }
 
@@ -119,9 +125,27 @@ class HolidaySyncEndpointTest(
         assertThat(years.texts { it.path("status").asString() }).containsExactly("updated", "failed", "updated")
         assertThat(years.get(1).path("error").asString()).contains("request failed")
 
-        assertThat(mapper.readTree(get("/holidays?year=2027").body).get(0).path("name").asString()).isEqualTo("기존")
-        assertThat(mapper.readTree(get("/holidays?year=2026").body).get(0).path("name").asString()).isEqualTo("신정")
-        assertThat(mapper.readTree(get("/holidays?year=2028").body).get(0).path("name").asString()).isEqualTo("신정")
+        assertThat(
+            mapper
+                .readTree(get("/holidays?year=2027").body)
+                .get(0)
+                .path("name")
+                .asString(),
+        ).isEqualTo("기존")
+        assertThat(
+            mapper
+                .readTree(get("/holidays?year=2026").body)
+                .get(0)
+                .path("name")
+                .asString(),
+        ).isEqualTo("신정")
+        assertThat(
+            mapper
+                .readTree(get("/holidays?year=2028").body)
+                .get(0)
+                .path("name")
+                .asString(),
+        ).isEqualTo("신정")
     }
 
     @Test
@@ -137,12 +161,20 @@ class HolidaySyncEndpointTest(
         kasi.response = { operation, year, month, pageNo ->
             check(year == 2026 && month == null && pageNo == 1)
             when (operation) {
-                KasiOperation.REST -> holidayJson(year)
-                KasiOperation.NATIONAL -> page(
-                    item(20260301, "삼일절", holiday = true),
-                    item(20260717, "제헌절", holiday = false),
-                )
-                KasiOperation.ANNIVERSARY -> EMPTY_PAGE
+                KasiOperation.REST -> {
+                    holidayJson(year)
+                }
+
+                KasiOperation.NATIONAL -> {
+                    page(
+                        item(20260301, "삼일절", holiday = true),
+                        item(20260717, "제헌절", holiday = false),
+                    )
+                }
+
+                KasiOperation.ANNIVERSARY -> {
+                    EMPTY_PAGE
+                }
             }
         }
 
@@ -157,11 +189,13 @@ class HolidaySyncEndpointTest(
         assertThat(restDays.get(0).has("kind")).isFalse()
         assertThat(mapper.readTree(get("/holidays?year=2026&month=7").body).size()).isZero()
 
-        val stored = jdbc.sql(
-            "SELECT date_name, is_holiday, source FROM holiday WHERE locdate BETWEEN 20260101 AND 20261231 ORDER BY locdate",
-        ).query { rs, _ ->
-            Triple(rs.getString("date_name"), rs.getBoolean("is_holiday"), rs.getString("source"))
-        }.list()
+        val stored =
+            jdbc
+                .sql(
+                    "SELECT date_name, is_holiday, source FROM holiday WHERE locdate BETWEEN 20260101 AND 20261231 ORDER BY locdate",
+                ).query { rs, _ ->
+                    Triple(rs.getString("date_name"), rs.getBoolean("is_holiday"), rs.getString("source"))
+                }.list()
         assertThat(stored).containsExactly(
             Triple("신정", true, "rest"),
             Triple("삼일절", true, "national"),
@@ -176,54 +210,79 @@ class HolidaySyncEndpointTest(
         assertThat(kasi.calls).isEmpty()
     }
 
-    private fun insert(locdate: Int, name: String, source: String = "rest") {
-        jdbc.sql(
-            """
-            INSERT INTO holiday (locdate, seq, date_name, is_holiday, date_kind, source)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """.trimIndent(),
-        ).params(locdate, 1, name, false, "01", source).update()
+    private fun insert(
+        locdate: Int,
+        name: String,
+        source: String = "rest",
+    ) {
+        jdbc
+            .sql(
+                """
+                INSERT INTO holiday (locdate, seq, date_name, is_holiday, date_kind, source)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).params(locdate, 1, name, false, "01", source)
+            .update()
     }
 
-    private fun JsonNode.texts(transform: (JsonNode) -> String): List<String> =
-        iterator().asSequence().map(transform).toList()
+    private fun JsonNode.texts(transform: (JsonNode) -> String): List<String> = iterator().asSequence().map(transform).toList()
 
     private fun get(path: String): HttpResult = exchange(HttpMethod.GET, path, token = null)
 
-    private fun post(path: String, token: String?): HttpResult = exchange(HttpMethod.POST, path, token)
+    private fun post(
+        path: String,
+        token: String?,
+    ): HttpResult = exchange(HttpMethod.POST, path, token)
 
-    private fun exchange(method: HttpMethod, path: String, token: String?): HttpResult =
-        http.method(method).uri(path).headers { headers ->
-            if (token != null) {
-                headers.set("Authorization", "Bearer $token")
+    private fun exchange(
+        method: HttpMethod,
+        path: String,
+        token: String?,
+    ): HttpResult =
+        http
+            .method(method)
+            .uri(path)
+            .headers { headers ->
+                if (token != null) {
+                    headers.set("Authorization", "Bearer $token")
+                }
+            }.exchange { _, response ->
+                HttpResult(
+                    status = response.statusCode.value(),
+                    body = response.bodyTo(String::class.java) ?: "",
+                )
             }
-        }.exchange { _, response ->
-            HttpResult(
-                status = response.statusCode.value(),
-                body = response.bodyTo(String::class.java) ?: "",
-            )
-        }
 
-    private data class HttpResult(val status: Int, val body: String)
+    private data class HttpResult(
+        val status: Int,
+        val body: String,
+    )
 
     private companion object {
         const val TOKEN = "test-admin-token"
         const val EMPTY_PAGE =
             """{"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":"","numOfRows":100,"pageNo":1,"totalCount":0}}}"""
 
-        fun item(locdate: Int, name: String, holiday: Boolean): String {
+        fun item(
+            locdate: Int,
+            name: String,
+            holiday: Boolean,
+        ): String {
             val flag = if (holiday) "Y" else "N"
             return """
                 {"dateKind":"01","dateName":"$name","isHoliday":"$flag","locdate":$locdate,"seq":1}
-            """.trimIndent()
+                """.trimIndent()
         }
 
         fun page(vararg items: String): String =
             """
-            {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[${items.joinToString(",")}]},"numOfRows":100,"pageNo":1,"totalCount":${items.size}}}}
+            {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[${items.joinToString(
+                ",",
+            )}]},"numOfRows":100,"pageNo":1,"totalCount":${items.size}}}}
             """.trimIndent()
 
-        fun holidayJson(year: Int) = """
+        fun holidayJson(year: Int) =
+            """
             {
               "response": {
                 "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
@@ -243,14 +302,13 @@ class HolidaySyncEndpointTest(
                 }
               }
             }
-        """.trimIndent()
+            """.trimIndent()
     }
 
     @TestConfiguration
     class FakeKasiConfig {
         @Bean
-        fun holidayClock(): Clock =
-            Clock.fixed(Instant.parse("2026-06-15T03:00:00Z"), ZoneId.of("Asia/Seoul"))
+        fun holidayClock(): Clock = Clock.fixed(Instant.parse("2026-06-15T03:00:00Z"), ZoneId.of("Asia/Seoul"))
 
         @Bean
         fun kasiHolidayApi(): ScriptedKasi = ScriptedKasi()
@@ -268,7 +326,12 @@ class ScriptedKasi : KasiHolidayApi {
     val calls = mutableListOf<KasiCall>()
     var response: (KasiOperation, Int, Int?, Int) -> String = { _, _, _, _ -> "{}" }
 
-    override fun fetch(operation: KasiOperation, year: Int, month: Int?, pageNo: Int): String {
+    override fun fetch(
+        operation: KasiOperation,
+        year: Int,
+        month: Int?,
+        pageNo: Int,
+    ): String {
         calls += KasiCall(operation, year, month, pageNo)
         return response(operation, year, month, pageNo)
     }
@@ -291,12 +354,14 @@ class AdminSyncDisabledTest {
 
     @Test
     fun `admin sync without a service key is unavailable`() {
-        val response = http.post()
-            .uri("/admin/holidays/sync")
-            .header("Authorization", "Bearer test-admin-token")
-            .exchange { _, incoming ->
-                incoming.statusCode.value() to (incoming.bodyTo(String::class.java) ?: "")
-            }
+        val response =
+            http
+                .post()
+                .uri("/admin/holidays/sync")
+                .header("Authorization", "Bearer test-admin-token")
+                .exchange { _, incoming ->
+                    incoming.statusCode.value() to (incoming.bodyTo(String::class.java) ?: "")
+                }
         assertThat(response.first).isEqualTo(503)
         assertThat(response.second).contains("DATA_GO_KR_SERVICE_KEY")
     }
