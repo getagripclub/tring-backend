@@ -188,6 +188,9 @@ class AuthEndpointTest(
         assertThat(http.get("/holidays?year=2026").status).isEqualTo(200)
         assertThat(http.post("/holidays/sync?year=2026").status).isEqualTo(404)
         assertThat(http.get("/v3/api-docs").status).isEqualTo(404)
+        assertThat(http.get("/v3/api-docs.yaml").status).isEqualTo(404)
+        assertThat(http.get("/docs").status).isEqualTo(404)
+        assertThat(http.get("/docs/scalar.js").status).isEqualTo(404)
         assertThat(http.get("/swagger-ui.html").status).isEqualTo(404)
         assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
     }

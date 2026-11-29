@@ -1,5 +1,6 @@
 package club.getagrip.dday
 
+import club.getagrip.dday.auth.ApiDocsProperties
 import club.getagrip.dday.auth.AuthProperties
 import club.getagrip.dday.holiday.AdminProperties
 import club.getagrip.dday.holiday.HolidayProperties
@@ -9,7 +10,12 @@ import org.springframework.boot.runApplication
 import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
 @SpringBootApplication(exclude = [UserDetailsServiceAutoConfiguration::class])
-@EnableConfigurationProperties(HolidayProperties::class, AdminProperties::class, AuthProperties::class)
+@EnableConfigurationProperties(
+    HolidayProperties::class,
+    AdminProperties::class,
+    AuthProperties::class,
+    ApiDocsProperties::class,
+)
 class DdayApplication
 
 fun main(args: Array<String>) {
