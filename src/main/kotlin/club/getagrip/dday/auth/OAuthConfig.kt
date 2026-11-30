@@ -1,5 +1,6 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.time.StorageClock
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -17,10 +18,11 @@ class OAuthConfig {
         havingValue = "remote",
         matchIfMissing = true,
     )
-    fun oauthIdentityVerifier(): OAuthIdentityVerifier {
+    fun oauthIdentityVerifier(clock: StorageClock): OAuthIdentityVerifier {
         val http = oauthRestClient()
+        val utc = clock.asClock()
         return RemoteOAuthIdentityVerifier(
-            idTokens = IdTokenVerifier(HttpJwksKeySource(http)),
+            idTokens = IdTokenVerifier(HttpJwksKeySource(http, utc), utc),
             profiles = OAuthProfileClient(http),
         )
     }

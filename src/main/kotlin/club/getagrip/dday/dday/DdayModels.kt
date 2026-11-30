@@ -1,12 +1,15 @@
 package club.getagrip.dday.dday
 
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Constraint
 import jakarta.validation.ConstraintValidator
 import jakarta.validation.ConstraintValidatorContext
 import jakarta.validation.Payload
 import jakarta.validation.constraints.NotNull
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.reflect.KClass
 
@@ -22,10 +25,30 @@ data class DdayWriteRequest(
 data class DdayResponse(
     val id: UUID,
     val name: String,
+    @field:Schema(description = "Korean calendar date, yyyy-MM-dd. Not an instant.", example = "2026-12-25")
     val date: LocalDate,
+    @field:Schema(
+        description =
+            "Calendar days from today in Asia/Seoul until date. " +
+                "0 on that date, positive before it, negative after it. The day changes at 00:00 Asia/Seoul.",
+        example = "25",
+    )
+    val days: Long,
     val createdAt: Instant,
     val updatedAt: Instant,
 )
+
+internal fun StoredDday.toApiResponse(calendar: Clock): DdayResponse {
+    val today = LocalDate.now(calendar)
+    return DdayResponse(
+        id = id,
+        name = name,
+        date = date,
+        days = ChronoUnit.DAYS.between(today, date),
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+}
 
 data class DdayPageResponse(
     val content: List<DdayResponse>,

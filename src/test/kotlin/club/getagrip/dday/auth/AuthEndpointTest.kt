@@ -13,6 +13,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 
 @SpringBootTest(
@@ -61,9 +62,11 @@ class AuthEndpointTest(
         assertThat(storedHash).hasSize(64)
         assertThat(storedHash).isNotEqualTo(session.path("refreshToken").asString())
         val expiresAt =
-            Instant.ofEpochMilli(
-                jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
-            )
+            jdbc
+                .sql("SELECT expires_at FROM refresh_token")
+                .query(OffsetDateTime::class.java)
+                .single()
+                .toInstant()
         val expected = Instant.now().plus(Duration.ofDays(14))
         assertThat(expiresAt).isBetween(expected.minus(Duration.ofMinutes(2)), expected.plus(Duration.ofMinutes(2)))
 

@@ -1,5 +1,7 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.time.StoredInstants
+import club.getagrip.dday.time.utcInstant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
@@ -18,6 +20,7 @@ data class StoredSocialAccount(
 @Repository
 class SocialAccountRepository(
     private val jdbc: JdbcClient,
+    private val instants: StoredInstants,
 ) {
     fun find(
         provider: OAuthProvider,
@@ -51,8 +54,8 @@ class SocialAccountRepository(
             .param("userId", account.userId)
             .param("provider", account.provider)
             .param("providerUserId", account.providerUserId)
-            .param("createdAt", account.createdAt.toEpochMilli())
-            .param("updatedAt", account.updatedAt.toEpochMilli())
+            .param("createdAt", instants.bind(account.createdAt))
+            .param("updatedAt", instants.bind(account.updatedAt))
             .update()
     }
 
@@ -67,7 +70,7 @@ class SocialAccountRepository(
                 SET updated_at = :updatedAt
                 WHERE id = :id
                 """.trimIndent(),
-            ).param("updatedAt", updatedAt.toEpochMilli())
+            ).param("updatedAt", instants.bind(updatedAt))
             .param("id", id)
             .update()
     }
@@ -78,7 +81,7 @@ class SocialAccountRepository(
             userId = getObject("user_id", UUID::class.java),
             provider = getString("provider"),
             providerUserId = getString("provider_user_id"),
-            createdAt = Instant.ofEpochMilli(getLong("created_at")),
-            updatedAt = Instant.ofEpochMilli(getLong("updated_at")),
+            createdAt = utcInstant("created_at"),
+            updatedAt = utcInstant("updated_at"),
         )
 }

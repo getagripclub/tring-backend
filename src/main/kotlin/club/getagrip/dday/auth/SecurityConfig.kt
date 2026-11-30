@@ -1,5 +1,6 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.time.StorageClock
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -30,12 +31,14 @@ class SecurityConfig {
     fun accessTokens(
         environment: Environment,
         properties: AuthProperties,
+        clock: StorageClock,
     ): AccessTokens {
         requirePositiveTtl(properties.accessTtl, "JWT_ACCESS_TTL")
         requirePositiveTtl(properties.refreshTtl, "JWT_REFRESH_TTL")
         return AccessTokens(
             JwtSigningKeys.resolve(environment, properties.jwtSecret),
             properties.accessTtl,
+            clock.asClock(),
         )
     }
 
