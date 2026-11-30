@@ -3,16 +3,17 @@ package club.getagrip.dday.schedule
 import club.getagrip.dday.auth.AuthRejectedException
 import club.getagrip.dday.auth.AuthService
 import club.getagrip.dday.dday.DdayRepository
-import club.getagrip.dday.dday.DdayResponse
-import club.getagrip.dday.dday.StoredDday
+import club.getagrip.dday.dday.toApiResponse
 import club.getagrip.dday.holiday.HOLIDAY_YEAR_MAX
 import club.getagrip.dday.holiday.HOLIDAY_YEAR_MIN
 import club.getagrip.dday.holiday.HolidayRepository
 import club.getagrip.dday.holiday.KoreanHoliday
 import club.getagrip.dday.holiday.observedOn
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.LocalDate
 
 @Service
@@ -20,6 +21,7 @@ class ScheduleService(
     private val ddays: DdayRepository,
     private val holidays: HolidayRepository,
     private val auth: AuthService,
+    @Qualifier("holidayClock") private val calendar: Clock,
 ) {
     @Transactional(readOnly = true)
     fun month(
@@ -38,7 +40,7 @@ class ScheduleService(
         return ScheduleResponse(
             year = checkedYear,
             month = checkedMonth,
-            ddays = ddays.listOwnedBetween(userId, start, end).map { it.toResponse() },
+            ddays = ddays.listOwnedBetween(userId, start, end).map { it.toApiResponse(calendar) },
             holidays =
                 holidays
                     .findAll(checkedYear, checkedMonth)
@@ -76,15 +78,6 @@ class ScheduleService(
         }
         return month
     }
-
-    private fun StoredDday.toResponse(): DdayResponse =
-        DdayResponse(
-            id = id,
-            name = name,
-            date = date,
-            createdAt = createdAt,
-            updatedAt = updatedAt,
-        )
 
     private fun KoreanHoliday.toScheduleHoliday(): ScheduleHolidayResponse =
         ScheduleHolidayResponse(

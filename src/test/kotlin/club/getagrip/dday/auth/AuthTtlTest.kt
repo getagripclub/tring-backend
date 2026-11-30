@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -30,9 +31,11 @@ class AuthTtlTest(
         assertThat(mapper.readTree(created.body).path("expiresIn").asLong()).isEqualTo(120)
 
         val expiresAt =
-            Instant.ofEpochMilli(
-                jdbc.sql("SELECT expires_at FROM refresh_token").query(Long::class.java).single(),
-            )
+            jdbc
+                .sql("SELECT expires_at FROM refresh_token")
+                .query(OffsetDateTime::class.java)
+                .single()
+                .toInstant()
         val expected = Instant.now().plus(Duration.ofDays(3))
         assertThat(expiresAt).isBetween(expected.minus(Duration.ofMinutes(2)), expected.plus(Duration.ofMinutes(2)))
     }

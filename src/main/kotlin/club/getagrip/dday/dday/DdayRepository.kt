@@ -1,5 +1,7 @@
 package club.getagrip.dday.dday
 
+import club.getagrip.dday.time.StoredInstants
+import club.getagrip.dday.time.utcInstant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
@@ -19,6 +21,7 @@ data class StoredDday(
 @Repository
 class DdayRepository(
     private val jdbc: JdbcClient,
+    private val instants: StoredInstants,
 ) {
     fun insert(dday: StoredDday) {
         jdbc
@@ -31,8 +34,8 @@ class DdayRepository(
             .param("userId", dday.userId)
             .param("name", dday.name)
             .param("targetDate", dday.date)
-            .param("createdAt", dday.createdAt.toEpochMilli())
-            .param("updatedAt", dday.updatedAt.toEpochMilli())
+            .param("createdAt", instants.bind(dday.createdAt))
+            .param("updatedAt", instants.bind(dday.updatedAt))
             .update()
     }
 
@@ -116,7 +119,7 @@ class DdayRepository(
                 .param("userId", dday.userId)
                 .param("name", dday.name)
                 .param("targetDate", dday.date)
-                .param("updatedAt", dday.updatedAt.toEpochMilli())
+                .param("updatedAt", instants.bind(dday.updatedAt))
                 .update()
         return rows == 1
     }
@@ -144,7 +147,7 @@ class DdayRepository(
             userId = getObject("user_id", UUID::class.java),
             name = getString("name"),
             date = getObject("target_date", LocalDate::class.java),
-            createdAt = Instant.ofEpochMilli(getLong("created_at")),
-            updatedAt = Instant.ofEpochMilli(getLong("updated_at")),
+            createdAt = utcInstant("created_at"),
+            updatedAt = utcInstant("updated_at"),
         )
 }

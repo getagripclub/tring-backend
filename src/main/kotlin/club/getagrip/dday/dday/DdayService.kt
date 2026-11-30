@@ -2,6 +2,8 @@ package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.AuthRejectedException
 import club.getagrip.dday.auth.AuthService
+import club.getagrip.dday.time.StorageClock
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -14,9 +16,9 @@ import java.util.UUID
 class DdayService(
     private val ddays: DdayRepository,
     private val authService: AuthService,
+    @Qualifier("holidayClock") private val calendar: Clock,
+    private val clock: StorageClock,
 ) {
-    private val clock: Clock = Clock.systemUTC()
-
     @Transactional
     fun create(request: DdayWriteRequest): DdayResponse {
         val userId = currentUserId()
@@ -31,7 +33,7 @@ class DdayService(
                 updatedAt = now,
             )
         ddays.insert(dday)
-        return dday.toResponse()
+        return dday.toApiResponse(calendar)
     }
 
     @Transactional(readOnly = true)
@@ -49,7 +51,7 @@ class DdayService(
         val rows = ddays.listOwned(userId, orders, pageSize, offset)
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(
-            content = rows.map { it.toResponse() },
+            content = rows.map { it.toApiResponse(calendar) },
             page = index,
             size = pageSize,
             totalElements = total,
@@ -59,7 +61,7 @@ class DdayService(
     }
 
     @Transactional(readOnly = true)
-    fun get(id: UUID): DdayResponse = (ddays.findOwned(id, currentUserId()) ?: throw notFound()).toResponse()
+    fun get(id: UUID): DdayResponse = (ddays.findOwned(id, currentUserId()) ?: throw notFound()).toApiResponse(calendar)
 
     @Transactional
     fun update(
@@ -77,7 +79,7 @@ class DdayService(
         if (!ddays.update(updated)) {
             throw notFound()
         }
-        return updated.toResponse()
+        return updated.toApiResponse(calendar)
     }
 
     @Transactional
@@ -89,7 +91,7 @@ class DdayService(
 
     private fun currentUserId(): UUID = authService.currentUser().id
 
-    private fun currentTime(): Instant = Instant.ofEpochMilli(clock.instant().toEpochMilli())
+    private fun currentTime(): Instant = clock.instant()
 
     private fun requireName(raw: String?): String {
         val message = ddayNameError(raw)
@@ -102,15 +104,6 @@ class DdayService(
     private fun requireDate(date: LocalDate?): LocalDate = date ?: throw AuthRejectedException(HttpStatus.BAD_REQUEST, "date is required")
 
     private fun notFound(): AuthRejectedException = AuthRejectedException(HttpStatus.NOT_FOUND, NOT_FOUND)
-
-    private fun StoredDday.toResponse(): DdayResponse =
-        DdayResponse(
-            id = id,
-            name = name,
-            date = date,
-            createdAt = createdAt,
-            updatedAt = updatedAt,
-        )
 
     private companion object {
         const val NOT_FOUND = "D-Day was not found"

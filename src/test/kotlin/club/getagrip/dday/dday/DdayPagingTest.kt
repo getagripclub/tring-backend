@@ -12,7 +12,9 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -274,8 +276,8 @@ class DdayPagingTest(
             .param("userId", userId)
             .param("name", name)
             .param("targetDate", LocalDate.parse(date))
-            .param("createdAt", createdAt)
-            .param("updatedAt", updatedAt)
+            .param("createdAt", Instant.ofEpochMilli(createdAt).atOffset(ZoneOffset.UTC))
+            .param("updatedAt", Instant.ofEpochMilli(updatedAt).atOffset(ZoneOffset.UTC))
             .update()
     }
 

@@ -1,5 +1,7 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.time.StoredInstants
+import club.getagrip.dday.time.utcInstant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
@@ -17,6 +19,7 @@ data class StoredUser(
 @Repository
 class UserRepository(
     private val jdbc: JdbcClient,
+    private val instants: StoredInstants,
 ) {
     fun findById(id: UUID): StoredUser? =
         jdbc
@@ -41,7 +44,7 @@ class UserRepository(
             ).param("id", user.id)
             .param("email", user.email, Types.VARCHAR)
             .param("nickname", user.nickname, Types.VARCHAR)
-            .param("createdAt", user.createdAt.toEpochMilli())
+            .param("createdAt", instants.bind(user.createdAt))
             .update()
     }
 
@@ -68,6 +71,6 @@ class UserRepository(
             id = getObject("id", UUID::class.java),
             email = getString("email"),
             nickname = getString("nickname"),
-            createdAt = Instant.ofEpochMilli(getLong("created_at")),
+            createdAt = utcInstant("created_at"),
         )
 }

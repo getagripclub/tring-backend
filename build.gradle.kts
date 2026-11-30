@@ -44,6 +44,11 @@ kotlin {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    systemProperty("user.timezone", "UTC")
+}
+
+tasks.withType<JavaExec> {
+    systemProperty("user.timezone", "UTC")
 }
 
 spotless {

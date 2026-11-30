@@ -1,5 +1,8 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.time.StoredInstants
+import club.getagrip.dday.time.utcInstant
+import club.getagrip.dday.time.utcInstantOrNull
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.security.SecureRandom
@@ -18,6 +21,7 @@ data class RefreshTokenRow(
 @Repository
 class RefreshTokenRepository(
     private val jdbc: JdbcClient,
+    private val instants: StoredInstants,
 ) {
     private val random = SecureRandom()
 
@@ -42,8 +46,8 @@ class RefreshTokenRepository(
             .param("userId", userId)
             .param("tokenHash", TokenHasher.sha256(raw))
             .param("familyId", familyId)
-            .param("expiresAt", expiresAt.toEpochMilli())
-            .param("createdAt", createdAt.toEpochMilli())
+            .param("expiresAt", instants.bind(expiresAt))
+            .param("createdAt", instants.bind(createdAt))
             .update()
         return raw
     }
@@ -75,7 +79,7 @@ class RefreshTokenRepository(
                   AND expires_at > :now
                 """.trimIndent(),
             ).param("tokenHash", tokenHash)
-            .param("now", now.toEpochMilli())
+            .param("now", instants.bind(now))
             .update() == 1
 
     fun revokeFamily(
@@ -91,7 +95,7 @@ class RefreshTokenRepository(
                   AND revoked_at IS NULL
                 """.trimIndent(),
             ).param("familyId", familyId)
-            .param("now", now.toEpochMilli())
+            .param("now", instants.bind(now))
             .update()
     }
 
@@ -108,16 +112,13 @@ class RefreshTokenRepository(
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
-    private fun ResultSet.toRow(): RefreshTokenRow {
-        val revokedMillis = getLong("revoked_at")
-        val revokedAt = if (wasNull()) null else Instant.ofEpochMilli(revokedMillis)
-        return RefreshTokenRow(
+    private fun ResultSet.toRow(): RefreshTokenRow =
+        RefreshTokenRow(
             userId = getObject("user_id", UUID::class.java),
             familyId = getObject("family_id", UUID::class.java),
-            expiresAt = Instant.ofEpochMilli(getLong("expires_at")),
-            revokedAt = revokedAt,
+            expiresAt = utcInstant("expires_at"),
+            revokedAt = utcInstantOrNull("revoked_at"),
         )
-    }
 
     private companion object {
         const val TOKEN_BYTES = 32

@@ -1,5 +1,6 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.time.StorageClock
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
@@ -9,7 +10,6 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
@@ -27,9 +27,9 @@ class AuthService(
     private val properties: AuthProperties,
     private val oauthProperties: OAuthProperties,
     private val identities: OAuthIdentityVerifier,
+    private val clock: StorageClock,
     transactionManager: PlatformTransactionManager,
 ) {
-    private val clock: Clock = Clock.systemUTC()
     private val transactions = TransactionTemplate(transactionManager)
     private val newUserTransactions =
         TransactionTemplate(transactionManager).apply {

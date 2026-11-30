@@ -38,7 +38,7 @@ Holidays come from the KASI 특일 정보 API on data.go.kr. Sync calls three op
 | `getHoliDeInfo` | National holidays, including days that are not days off (for example 제헌절) | `national` |
 | `getAnniversaryInfo` | Anniversaries (for example 식목일) | `anniversary` |
 
-Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. Local data lives in `./data`, which is gitignored. There is no JPA.
+Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. The same migrations also run on PostgreSQL. Local data lives in `./data`, which is gitignored. There is no JPA and no Hibernate, so there is no `hibernate.jdbc.time_zone`. Instants are `TIMESTAMP WITH TIME ZONE` values written as UTC. See [Time](#time).
 
 The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
 
@@ -88,13 +88,35 @@ Kakao reads the profile from `https://kapi.kakao.com/v2/user/me` with `Authoriza
 
 Email and nickname are profile fields. Email is stored in lowercase and may be null. The same email from two providers is two users. A provider nickname longer than 100 characters is truncated. A provider whose client id list is empty responds `503` with `{"error":"<Provider> sign-in is not configured"}`. Client secrets are not used and must not be committed.
 
-The response is `200` and contains `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (access token lifetime in seconds), and `user` (`id`, `email`, `nickname`, `createdAt`). `POST /auth/signup` and `POST /auth/login` are not served.
+The response is `200` and contains `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (access token lifetime in seconds), and `user` (`id`, `email`, `nickname`, `createdAt`). `createdAt` is an ISO-8601 instant with a `+09:00` offset. `POST /auth/signup` and `POST /auth/login` are not served.
 
 `GET /holidays`, `GET /ping`, and `GET /actuator/health` stay public. `POST /admin/**` still uses `ADMIN_API_TOKEN`.
 
 Access tokens are HMAC-SHA256 JWTs. The filter checks the signature and expiry and does not look the token up. Access tokens are not revoked before they expire, and there is no access-token blacklist. Refresh tokens are 32 random bytes. Only their SHA-256 hash is stored. Each refresh revokes the presented token and returns a new one in the same family. Presenting a revoked refresh token again revokes that whole family, so a stolen predecessor cannot keep minting access tokens after the legitimate client has rotated. Refresh one token at a time and replace the stored refresh token on every success. Logout deletes only the refresh token you send. A session on another device keeps its own token.
 
 Sessions are stateless. CSRF protection is off because the client sends `Authorization` headers, not cookies.
+
+## Time
+
+Instants are stored and compared in UTC. They are converted to Asia/Seoul only in API JSON. Calendar dates stay calendar dates.
+
+| Kind | Examples | In the server and the database | In JSON |
+| --- | --- | --- | --- |
+| Instant | `createdAt`, `updatedAt`, refresh-token `expires_at` and `revoked_at` | `Instant`, column `TIMESTAMP WITH TIME ZONE` at UTC | ISO-8601 with `+09:00`, such as `2026-11-30T08:55:00+09:00` |
+| Korean calendar date | D-Day `date`, holiday `date`, schedule dates | `LocalDate` (`DATE`, or `locdate` as `yyyyMMdd`) | `yyyy-MM-dd` |
+| Duration | access-token `expiresIn`, JWT `exp` | seconds | number, not a zoned timestamp |
+
+`app.time.storage-zone` defaults to `UTC`. `app.time.display-zone` defaults to `Asia/Seoul`. Those two properties are the only zone configuration. Jackson's default time zone follows the storage zone. `Instant` fields use one Jackson module that formats with the display zone, so response objects do not convert zones themselves. Stored instants are truncated to microseconds, which is the resolution of PostgreSQL `timestamptz` and of this H2 version.
+
+The JVM default time zone is UTC (`TimeZone.setDefault` at startup, and `-Duser.timezone=UTC` on `bootRun` and tests). Set the same flag when launching the jar. The deployment database is H2, and H2's session zone follows the JVM, so UTC keeps `TIMESTAMP WITH TIME ZONE` reads on a `+00:00` offset. There is no Dockerfile in this repository. Nothing in the write path called `Asia/Seoul` or `LocalDateTime.now()` for these columns.
+
+Existing rows were `BIGINT` epoch milliseconds from `Instant.toEpochMilli()` and `Clock.systemUTC()` (`app_user.created_at`, `refresh_token.expires_at`, `refresh_token.revoked_at`, `refresh_token.created_at`, `dday.created_at`, `dday.updated_at`, `social_account.created_at`, `social_account.updated_at`). An epoch millisecond is already an absolute instant, so Flyway V6 copies each value into `TIMESTAMP WITH TIME ZONE` without adding or subtracting nine hours. On H2 that is `DATEADD('MILLISECOND', column, TIMESTAMP WITH TIME ZONE '1970-01-01 00:00:00+00')`. On PostgreSQL it is `TIMESTAMP WITH TIME ZONE '1970-01-01 00:00:00+00' + (CAST(column AS NUMERIC) * INTERVAL '1 millisecond')`. `revoked_at` stays null when it was null. `target_date` and holiday `locdate` are not instants and are not rewritten.
+
+V6 is a Java Flyway migration because those two expressions are not the same SQL. It runs in a transaction on both databases.
+
+A request body that contains an instant accepts ISO-8601 with `Z` or a numeric offset and stores the matching UTC instant. If the value has no offset, it is read as `app.time.display-zone` (Asia/Seoul). No current request body has an instant field. D-Day `date` is only `yyyy-MM-dd`.
+
+`days` on a D-Day is the number of Korean calendar days from today until `date`. Today is `LocalDate.now` on the `holidayClock` bean, which is `Clock.system(app.time.display-zone)`. The count is `0` on the date, positive before it, and negative after it. The date changes at 00:00 Asia/Seoul, which is 15:00 UTC. The same clock chooses the year for the holiday sync. Tests replace the `holidayClock` bean. The monthly schedule has no start or end time: its D-Days and special days are all-day Korean dates, and the instants inside each D-Day follow the rule above.
 
 ## D-Days
 
@@ -122,12 +144,13 @@ Response:
   "id": "6f1b1c3e-8a0d-4e2a-9c3b-1d2e3f4a5b6c",
   "name": "Trip",
   "date": "2026-12-25",
-  "createdAt": "2026-11-28T15:04:05.123Z",
-  "updatedAt": "2026-11-28T15:04:05.123Z"
+  "days": 25,
+  "createdAt": "2026-11-30T08:55:00.123+09:00",
+  "updatedAt": "2026-11-30T08:55:00.123+09:00"
 }
 ```
 
-`name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
+`name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. `days` is computed when the response is built and is not stored. The sample `days` of 25 is today 2026-11-30 in Asia/Seoul and a date of 2026-12-25. `createdAt` and `updatedAt` are UTC instants rendered at `+09:00`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
 
 `GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
 
@@ -146,8 +169,9 @@ GET /ddays?sort=updatedAt,asc
       "id": "6f1b1c3e-8a0d-4e2a-9c3b-1d2e3f4a5b6c",
       "name": "Trip",
       "date": "2026-12-25",
-      "createdAt": "2026-11-28T15:04:05.123Z",
-      "updatedAt": "2026-11-28T15:04:05.123Z"
+      "days": 25,
+      "createdAt": "2026-11-30T08:55:00.123+09:00",
+      "updatedAt": "2026-11-30T08:55:00.123+09:00"
     }
   ],
   "page": 0,
@@ -177,8 +201,9 @@ D-Days are only the caller's rows whose `date` falls in the month, including the
       "id": "6f1b1c3e-8a0d-4e2a-9c3b-1d2e3f4a5b6c",
       "name": "Trip",
       "date": "2026-12-25",
-      "createdAt": "2026-11-28T15:04:05.123Z",
-      "updatedAt": "2026-11-28T15:04:05.123Z"
+      "days": 25,
+      "createdAt": "2026-11-30T08:55:00.123+09:00",
+      "updatedAt": "2026-11-30T08:55:00.123+09:00"
     }
   ],
   "holidays": [

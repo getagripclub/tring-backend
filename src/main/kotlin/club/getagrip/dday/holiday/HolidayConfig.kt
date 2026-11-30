@@ -1,5 +1,6 @@
 package club.getagrip.dday.holiday
 
+import club.getagrip.dday.time.TimeProperties
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -9,7 +10,6 @@ import org.springframework.web.client.RestClient
 import java.net.http.HttpClient
 import java.time.Clock
 import java.time.Duration
-import java.time.ZoneId
 
 @Configuration
 @EnableScheduling
@@ -24,7 +24,7 @@ class HolidayScheduling
 @Configuration
 class HolidayConfig {
     @Bean
-    fun holidayClock(): Clock = Clock.system(ZoneId.of("Asia/Seoul"))
+    fun holidayClock(time: TimeProperties): Clock = Clock.system(time.displayZone)
 
     @Bean
     fun kasiRestClient(): RestClient {
