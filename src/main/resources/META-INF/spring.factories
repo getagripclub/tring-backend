@@ -1,2 +1,2 @@
 org.springframework.boot.EnvironmentPostProcessor=\
-club.getagrip.dday.auth.ApiDocsEnvironmentPostProcessor
+club.getagrip.dday.auth.config.ApiDocsEnvironmentPostProcessor

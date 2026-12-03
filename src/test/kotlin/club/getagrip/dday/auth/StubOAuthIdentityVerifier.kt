@@ -1,12 +1,13 @@
 package club.getagrip.dday.auth
 
-/**
- * Test double for provider token checks. No network.
- *
- * The token text is `providerUserId|email|nickname`. A blank email or nickname is missing.
- * A token that starts with `invalid` is rejected. A token that starts with `unavailable`
- * fails as if the provider could not be reached.
- */
+import club.getagrip.dday.auth.domain.OAuthIdentity
+import club.getagrip.dday.auth.domain.OAuthIdentityVerifier
+import club.getagrip.dday.auth.domain.OAuthProvider
+import club.getagrip.dday.auth.domain.OAuthProviderUnavailableException
+import club.getagrip.dday.auth.domain.OAuthTokenRejectedException
+import club.getagrip.dday.auth.domain.oauthSubject
+import club.getagrip.dday.auth.dto.OAuthLoginRequest
+
 internal class StubOAuthIdentityVerifier : OAuthIdentityVerifier {
     override fun verify(
         provider: OAuthProvider,

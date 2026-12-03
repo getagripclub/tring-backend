@@ -1,5 +1,6 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.auth.service.AccessTokens
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -39,8 +40,7 @@ class AccessTokenTest {
     fun `tampered signature and alg none are rejected`() {
         val token = tokens.issue(userId)
         val parts = token.split('.')
-        // A 32-byte HMAC ends on a partial base64 quantum, so the final character can
-        // change without changing the decoded signature. Flip the first character.
+
         val flipped = parts[2].replaceFirstChar { if (it == 'A') 'B' else 'A' }
         assertThat(tokens.verify("${parts[0]}.${parts[1]}.$flipped")).isNull()
 

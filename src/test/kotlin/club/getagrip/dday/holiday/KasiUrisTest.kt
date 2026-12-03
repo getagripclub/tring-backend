@@ -1,5 +1,7 @@
 package club.getagrip.dday.holiday
 
+import club.getagrip.dday.holiday.client.KasiOperation
+import club.getagrip.dday.holiday.client.KasiUris
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.net.URI

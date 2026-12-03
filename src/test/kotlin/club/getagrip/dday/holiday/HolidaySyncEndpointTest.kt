@@ -1,5 +1,9 @@
 package club.getagrip.dday.holiday
 
+import club.getagrip.dday.auth.HttpResult
+import club.getagrip.dday.holiday.client.KasiApiException
+import club.getagrip.dday.holiday.client.KasiHolidayApi
+import club.getagrip.dday.holiday.client.KasiOperation
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
