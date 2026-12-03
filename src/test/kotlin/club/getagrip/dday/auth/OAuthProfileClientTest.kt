@@ -1,5 +1,9 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.auth.domain.OAuthProvider
+import club.getagrip.dday.auth.domain.OAuthProviderUnavailableException
+import club.getagrip.dday.auth.domain.OAuthTokenRejectedException
+import club.getagrip.dday.auth.service.OAuthProfileClient
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test

@@ -1,5 +1,6 @@
 package club.getagrip.dday.holiday
 
+import club.getagrip.dday.holiday.config.AdminTokens
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 

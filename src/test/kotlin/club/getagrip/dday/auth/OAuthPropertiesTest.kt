@@ -1,5 +1,7 @@
 package club.getagrip.dday.auth
 
+import club.getagrip.dday.auth.config.OAuthProperties
+import club.getagrip.dday.auth.domain.OAuthProvider
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 

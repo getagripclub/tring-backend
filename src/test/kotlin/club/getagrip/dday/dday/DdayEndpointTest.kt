@@ -3,6 +3,7 @@ package club.getagrip.dday.dday
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
 import club.getagrip.dday.auth.oauthLoginJson
+import club.getagrip.dday.dday.dto.DDAY_NAME_MAX
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test

@@ -3,10 +3,10 @@ package club.getagrip.dday.schedule
 import club.getagrip.dday.auth.AuthHttp
 import club.getagrip.dday.auth.HttpResult
 import club.getagrip.dday.auth.oauthLoginJson
-import club.getagrip.dday.holiday.HolidayRepository
-import club.getagrip.dday.holiday.KoreanHoliday
-import club.getagrip.dday.holiday.SpecialDaySource
-import club.getagrip.dday.holiday.replaceYear
+import club.getagrip.dday.holiday.domain.KoreanHoliday
+import club.getagrip.dday.holiday.domain.SpecialDaySource
+import club.getagrip.dday.holiday.repository.HolidayRepository
+import club.getagrip.dday.holiday.repository.replaceYear
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test

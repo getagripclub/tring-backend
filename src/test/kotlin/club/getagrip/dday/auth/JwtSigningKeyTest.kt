@@ -1,6 +1,8 @@
 package club.getagrip.dday.auth
 
 import club.getagrip.dday.DdayApplication
+import club.getagrip.dday.auth.config.requirePositiveTtl
+import club.getagrip.dday.auth.service.JwtSigningKeys
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test

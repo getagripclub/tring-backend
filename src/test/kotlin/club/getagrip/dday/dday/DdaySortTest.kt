@@ -1,6 +1,15 @@
 package club.getagrip.dday.dday
 
-import club.getagrip.dday.auth.AuthRejectedException
+import club.getagrip.dday.common.error.RequestRejectedException
+import club.getagrip.dday.dday.service.DDAY_PAGE_SIZE_DEFAULT
+import club.getagrip.dday.dday.service.DDAY_PAGE_SIZE_MAX
+import club.getagrip.dday.dday.service.DdayOrder
+import club.getagrip.dday.dday.service.DdaySortField
+import club.getagrip.dday.dday.service.SortDirection
+import club.getagrip.dday.dday.service.ddayOrderBy
+import club.getagrip.dday.dday.service.parseDdaySort
+import club.getagrip.dday.dday.service.requirePage
+import club.getagrip.dday.dday.service.requirePageSize
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -57,7 +66,7 @@ class DdaySortTest {
         message: String,
     ) {
         assertThatThrownBy { parseDdaySort(raw) }
-            .isInstanceOf(AuthRejectedException::class.java)
+            .isInstanceOf(RequestRejectedException::class.java)
             .hasMessage(message)
             .extracting("status")
             .isEqualTo(HttpStatus.BAD_REQUEST)
@@ -65,13 +74,13 @@ class DdaySortTest {
 
     private fun assertBadPage(call: () -> Int) {
         assertThatThrownBy { call() }
-            .isInstanceOf(AuthRejectedException::class.java)
+            .isInstanceOf(RequestRejectedException::class.java)
             .hasMessage("page must be zero or greater")
     }
 
     private fun assertBadSize(call: () -> Int) {
         assertThatThrownBy { call() }
-            .isInstanceOf(AuthRejectedException::class.java)
+            .isInstanceOf(RequestRejectedException::class.java)
             .hasMessage("size must be at least 1")
     }
 }
