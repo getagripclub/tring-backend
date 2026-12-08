@@ -33,6 +33,7 @@ dependencies {
     implementation(libs.kotlin.reflect)
     runtimeOnly(libs.h2)
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.archunit)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

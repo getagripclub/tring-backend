@@ -61,6 +61,13 @@ class DdayService(
     }
 
     @Transactional(readOnly = true)
+    fun listOwnedBetween(
+        userId: UUID,
+        start: LocalDate,
+        end: LocalDate,
+    ): List<DdayResponse> = ddays.listOwnedBetween(userId, start, end).map { it.toApiResponse(calendar) }
+
+    @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse = (ddays.findOwned(id, currentUserId()) ?: throw notFound()).toApiResponse(calendar)
 
     @Transactional

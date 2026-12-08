@@ -40,7 +40,7 @@ data class HolidaySyncReport(
 @RestController
 @Tag(name = "Holidays")
 class HolidayController(
-    private val repository: HolidayRepository,
+    private val queries: HolidayQueryService,
     private val syncService: HolidaySyncService,
 ) {
     @GetMapping("/holidays")
@@ -53,7 +53,7 @@ class HolidayController(
         if (month != null && month !in 1..12) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "month must be between 1 and 12")
         }
-        return repository.find(year, month).map { it.toResponse() }
+        return queries.listPublicHolidays(year, month).map { it.toResponse() }
     }
 
     @PostMapping("/admin/holidays/sync")
