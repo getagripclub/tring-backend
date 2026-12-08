@@ -28,6 +28,12 @@ JDK 25.
 - `GET http://localhost:8080/ping` returns `{"status":"ok"}`
 - `GET http://localhost:8080/actuator/health` is the Actuator health endpoint
 
+## Backend boundaries
+
+Controllers handle HTTP and call a service directly for a single use case. A facade coordinates more than one service: `ScheduleFacade` combines the authenticated user's D-Days and special days. Only services call repositories. The architecture test checks dependencies between controllers, facades, services and repositories. DTOs and shared infrastructure are not layers in that test.
+
+Run the app and architecture tests with `./gradlew check`. See [TLA+ model checks](tla/README.md) for refresh-token rotation.
+
 ## Korean public holidays
 
 Holidays come from the KASI 특일 정보 API on data.go.kr. Sync calls three operations on `SpcdeInfoService`, with the same service key, timeouts, and retries:

@@ -15,6 +15,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -223,6 +226,27 @@ class AuthEndpointTest(
         val otherFamily = open(http.post("/auth/refresh", token(second.refresh)))
         assertThat(http.get("/users/me", otherFamily.access).status).isEqualTo(200)
         assertThat(countWhere("revoked_at IS NOT NULL")).isEqualTo(count("refresh_token") - 1)
+    }
+
+    @Test
+    fun `concurrent refreshes issue one replacement and commit family revocation`() {
+        val first = session("google", "race-${UUID.randomUUID()}")
+        val start = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { pool ->
+            val calls =
+                List(2) {
+                    pool.submit<HttpResult> {
+                        start.await(5, TimeUnit.SECONDS)
+                        http.post("/auth/refresh", token(first.refresh))
+                    }
+                }
+            val results = calls.map { it.get(15, TimeUnit.SECONDS) }
+            assertThat(results.map { it.status }).containsExactlyInAnyOrder(200, 401)
+            assertThat(count("refresh_token")).isEqualTo(2)
+            assertThat(countWhere("revoked_at IS NOT NULL")).isEqualTo(2)
+            val winner = open(results.single { it.status == 200 })
+            assertThat(http.post("/auth/refresh", token(winner.refresh)).status).isEqualTo(401)
+        }
     }
 
     @Test
