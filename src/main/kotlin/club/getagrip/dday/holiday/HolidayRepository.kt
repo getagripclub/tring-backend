@@ -45,9 +45,13 @@ class JdbcHolidayRepository(
             jdbc
                 .sql(
                     """
-                    MERGE INTO holiday (locdate, seq, date_name, is_holiday, date_kind, source)
-                    KEY (locdate, date_name)
+                    INSERT INTO holiday (locdate, seq, date_name, is_holiday, date_kind, source)
                     VALUES (:locdate, :seq, :dateName, :isHoliday, :dateKind, :source)
+                    ON CONFLICT (locdate, date_name) DO UPDATE SET
+                        seq = EXCLUDED.seq,
+                        is_holiday = EXCLUDED.is_holiday,
+                        date_kind = EXCLUDED.date_kind,
+                        source = EXCLUDED.source
                     """.trimIndent(),
                 ).param("locdate", holiday.locdate)
                 .param("seq", holiday.seq)

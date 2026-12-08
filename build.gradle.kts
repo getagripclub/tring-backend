@@ -31,7 +31,9 @@ dependencies {
     implementation(libs.scalar.webmvc)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)
-    runtimeOnly(libs.h2)
+    runtimeOnly(libs.postgresql)
+    runtimeOnly(libs.flyway.database.postgresql)
+    testRuntimeOnly(libs.h2)
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.archunit)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -46,6 +48,8 @@ kotlin {
 tasks.withType<Test> {
     useJUnitPlatform()
     systemProperty("user.timezone", "UTC")
+    inputs.property("tringTestDb", providers.environmentVariable("TRING_TEST_DB_URL").orElse(""))
+    inputs.property("tringMigrationBaseline", providers.environmentVariable("TRING_TEST_BASE_MIGRATION").orElse("6"))
 }
 
 tasks.withType<JavaExec> {

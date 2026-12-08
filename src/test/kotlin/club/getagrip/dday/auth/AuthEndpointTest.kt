@@ -335,7 +335,7 @@ class AuthEndpointTest(
                 """
                 SELECT column_name
                 FROM information_schema.columns
-                WHERE LOWER(table_name) = 'app_user'
+                WHERE table_schema = current_schema() AND LOWER(table_name) = 'app_user'
                 """.trimIndent(),
             ).query(String::class.java)
             .list()
