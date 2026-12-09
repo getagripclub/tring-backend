@@ -1,0 +1,29 @@
+name: PR policy
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+  issues:
+    types: [edited, closed, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      # This job can write a status. Never check out or execute the PR head here.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - name: Validate issue and checkpoints
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/github-workflow.mjs verify

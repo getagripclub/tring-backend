@@ -38,6 +38,8 @@ For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, and `TRING_DB_PA
 - Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that both apply the same versions and the seeded row survives. PRs have no production database credentials.
 - Run `./scripts/test-postgres.sh` with Docker and JDK 25. It creates and stops its own temporary PostgreSQL container. Alternatively, use `TRING_TEST_DB_URL`, `TRING_TEST_DB_USER`, and `TRING_TEST_DB_PASSWORD` with a disposable server; tests create separate schemas.
 
+[이슈·PR 작성 및 병합 규칙](docs/contributing.md)
+
 ## Backend boundaries
 
 Controllers handle HTTP and call a service directly for a single use case. A facade coordinates more than one service: `ScheduleFacade` combines the authenticated user's D-Days and special days. Only services call repositories. The architecture test checks dependencies between controllers, facades, services and repositories. DTOs and shared infrastructure are not layers in that test.
