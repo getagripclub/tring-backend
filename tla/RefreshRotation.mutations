@@ -1,0 +1,11 @@
+mutation lose the exclusive claim
+detects AtMostOneRotation
+only same-token race
+- /\ ~claimed
++ /\ TRUE
+
+mutation roll back family revocation on rejection
+detects NoActiveChildAfterReuse
+only same-token race
+- /\ activeChildren' = {}
++ /\ UNCHANGED activeChildren

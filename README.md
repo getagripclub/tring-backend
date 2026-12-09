@@ -1,6 +1,6 @@
 # dday
 
-D-Day countdown service. This repository is the Kotlin backend. Korean public holidays are stored in an embedded H2 database.
+D-Day countdown service. This repository is the Kotlin backend. The application stores data in PostgreSQL 17.
 
 ## Versions
 
@@ -17,16 +17,34 @@ Spring Boot and Kotlin do not publish an LTS label. Versions below are the curre
 
 ## Requirements
 
-JDK 25.
+Docker with Compose to run the stack. Use JDK 25 for host-side development and tests.
 
-## Run
+## Run with PostgreSQL
 
 ```bash
-./gradlew bootRun
+cp .env.example .env
+# Set TRING_DB_PASSWORD and JWT_SECRET to different generated values in .env.
+docker compose up --build -d
+curl -f http://localhost:8080/actuator/health
 ```
 
-- `GET http://localhost:8080/ping` returns `{"status":"ok"}`
-- `GET http://localhost:8080/actuator/health` is the Actuator health endpoint
+The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment.
+
+For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, and `TRING_DB_PASSWORD` for a reachable PostgreSQL server, then use `./gradlew bootRun`.
+
+## Migrations and tests
+
+- Add schema changes in `src/main/resources/db/migration/V8__description.sql` (or the next unused version). Never edit an applied migration. V6 remains in Kotlin so its previously applied checksum does not change.
+- Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that both apply the same versions and the seeded row survives. PRs have no production database credentials.
+- Run `./scripts/test-postgres.sh` with Docker and JDK 25. It creates and stops its own temporary PostgreSQL container. Alternatively, use `TRING_TEST_DB_URL`, `TRING_TEST_DB_USER`, and `TRING_TEST_DB_PASSWORD` with a disposable server; tests create separate schemas.
+
+[이슈·PR 작성 및 병합 규칙](docs/contributing.md)
+
+## Backend boundaries
+
+Controllers handle HTTP and call a service directly for a single use case. A facade coordinates more than one service: `ScheduleFacade` combines the authenticated user's D-Days and special days. Only services call repositories. The architecture test checks dependencies between controllers, facades, services and repositories. DTOs and shared infrastructure are not layers in that test.
+
+Run the app and architecture tests with `./scripts/test-postgres.sh check`. See [TLA+ model checks](tla/README.md) for refresh-token rotation.
 
 ## Korean public holidays
 
@@ -38,7 +56,7 @@ Holidays come from the KASI 특일 정보 API on data.go.kr. Sync calls three op
 | `getHoliDeInfo` | National holidays, including days that are not days off (for example 제헌절) | `national` |
 | `getAnniversaryInfo` | Anniversaries (for example 식목일) | `anniversary` |
 
-Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on H2. The same migrations also run on PostgreSQL. Local data lives in `./data`, which is gitignored. There is no JPA and no Hibernate, so there is no `hibernate.jdbc.time_zone`. Instants are `TIMESTAMP WITH TIME ZONE` values written as UTC. See [Time](#time).
+Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on PostgreSQL. There is no JPA and no Hibernate, so there is no `hibernate.jdbc.time_zone`. Instants are `TIMESTAMP WITH TIME ZONE` values written as UTC. See [Time](#time).
 
 The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
 
@@ -108,7 +126,7 @@ Instants are stored and compared in UTC. They are converted to Asia/Seoul only i
 
 `app.time.storage-zone` defaults to `UTC`. `app.time.display-zone` defaults to `Asia/Seoul`. Those two properties are the only zone configuration. Jackson's default time zone follows the storage zone. `Instant` fields use one Jackson module that formats with the display zone, so response objects do not convert zones themselves. Stored instants are truncated to microseconds, which is the resolution of PostgreSQL `timestamptz` and of this H2 version.
 
-The JVM default time zone is UTC (`TimeZone.setDefault` at startup, and `-Duser.timezone=UTC` on `bootRun` and tests). Set the same flag when launching the jar. The deployment database is H2, and H2's session zone follows the JVM, so UTC keeps `TIMESTAMP WITH TIME ZONE` reads on a `+00:00` offset. There is no Dockerfile in this repository. Nothing in the write path called `Asia/Seoul` or `LocalDateTime.now()` for these columns.
+The JVM default time zone is UTC (`TimeZone.setDefault` at startup, and `-Duser.timezone=UTC` on `bootRun` and tests). Set the same flag when launching the jar. The container sets the same UTC flag. PostgreSQL JDBC reads these values as UTC offsets. Nothing in the write path called `Asia/Seoul` or `LocalDateTime.now()` for these columns.
 
 Existing rows were `BIGINT` epoch milliseconds from `Instant.toEpochMilli()` and `Clock.systemUTC()` (`app_user.created_at`, `refresh_token.expires_at`, `refresh_token.revoked_at`, `refresh_token.created_at`, `dday.created_at`, `dday.updated_at`, `social_account.created_at`, `social_account.updated_at`). An epoch millisecond is already an absolute instant, so Flyway V6 copies each value into `TIMESTAMP WITH TIME ZONE` without adding or subtracting nine hours. On H2 that is `DATEADD('MILLISECOND', column, TIMESTAMP WITH TIME ZONE '1970-01-01 00:00:00+00')`. On PostgreSQL it is `TIMESTAMP WITH TIME ZONE '1970-01-01 00:00:00+00' + (CAST(column AS NUMERIC) * INTERVAL '1 millisecond')`. `revoked_at` stays null when it was null. `target_date` and holiday `locdate` are not instants and are not rewritten.
 
@@ -278,7 +296,7 @@ export SPRING_PROFILES_ACTIVE=local
 ## Build
 
 ```bash
-./gradlew build
+./scripts/test-postgres.sh build
 ```
 
 ## 코드 포맷

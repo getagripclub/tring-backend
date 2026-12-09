@@ -1,0 +1,23 @@
+name: Issue triage
+
+on:
+  issues:
+    types: [opened, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  assign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assign issue category and milestone
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/github-workflow.mjs triage

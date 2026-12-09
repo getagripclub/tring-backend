@@ -3,16 +3,60 @@ name: CI
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: tring_test
+          POSTGRES_USER: tring
+          POSTGRES_PASSWORD: tring_ci_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U tring -d tring_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TRING_TEST_DB_USER: tring
+      TRING_TEST_DB_PASSWORD: tring_ci_only
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "25"
-      - name: Check formatting
-        run: ./gradlew spotlessCheck --no-daemon
-      - name: Build
+      - name: Check migration history and select the upgrade baseline
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          path=src/main/resources/db/migration
+          changed=$(git diff --name-only --no-renames --diff-filter=MDRT "$BASE_SHA" HEAD -- \
+            "$path/V*__*.sql" src/main/kotlin/club/getagrip/dday/time/UtcTimestampMigration.kt)
+          if [[ -n "$changed" ]]; then
+            printf '%s\n' 'Add a new Flyway version instead of changing existing migrations:' "$changed" >&2
+            exit 1
+          fi
+          version=$(
+            {
+              echo 6  # The existing V6 is implemented in Kotlin, not SQL.
+              git ls-tree --name-only "$BASE_SHA:$path" |
+                sed -nE 's/^V([0-9]+([._][0-9]+)*)__.*\.sql$/\1/p' | tr _ .
+            } | sort -V | tail -n 1
+          )
+          echo "TRING_TEST_BASE_MIGRATION=$version" >> "$GITHUB_ENV"
+      - name: Test GitHub workflow policy
+        run: node --test scripts/github-workflow.test.mjs
+      - name: Run PostgreSQL migrations and build
+        env:
+          TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
         run: ./gradlew build --no-daemon

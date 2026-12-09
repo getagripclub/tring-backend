@@ -82,7 +82,7 @@ class DdayZoneTest(
                 .sql(
                     """
                     SELECT data_type FROM information_schema.columns
-                    WHERE upper(table_name) = 'DDAY' AND upper(column_name) = 'CREATED_AT'
+                    WHERE table_schema = current_schema() AND upper(table_name) = 'DDAY' AND upper(column_name) = 'CREATED_AT'
                     """.trimIndent(),
                 ).query(String::class.java)
                 .single()
