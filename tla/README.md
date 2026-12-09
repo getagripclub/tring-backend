@@ -4,6 +4,8 @@
 
 Download the official [TLC 1.7.4 JAR](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) to `~/.cache/tla/tla2tools-v1.7.4.jar` (or set `TLC_JAR`), then run `./scripts/check-tla.sh` with Java on your path. The runner verifies the pinned checksum and checks one and three callers.
 
+The required pull-request `build` check runs both cases and fails if TLC reports an error or an invariant violation.
+
 To verify that the properties reject plausible defects, use the optional `formal-verify` mutation runner:
 
 ```sh

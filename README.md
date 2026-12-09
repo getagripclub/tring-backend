@@ -28,7 +28,7 @@ docker compose up --build -d
 curl -f http://localhost:8080/actuator/health
 ```
 
-The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment.
+The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md).
 
 For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, and `TRING_DB_PASSWORD` for a reachable PostgreSQL server, then use `./gradlew bootRun`.
 
@@ -36,6 +36,7 @@ For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, and `TRING_DB_PA
 
 - Add schema changes in `src/main/resources/db/migration/V8__description.sql` (or the next unused version). Never edit an applied migration. V6 remains in Kotlin so its previously applied checksum does not change.
 - Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that both apply the same versions and the seeded row survives. PRs have no production database credentials.
+- The same required build starts the actual Docker Compose image on an isolated stack and verifies Flyway, /actuator/health, and /ping. Run `./scripts/smoke-compose.sh` to repeat locally.
 - Run `./scripts/test-postgres.sh` with Docker and JDK 25. It creates and stops its own temporary PostgreSQL container. Alternatively, use `TRING_TEST_DB_URL`, `TRING_TEST_DB_USER`, and `TRING_TEST_DB_PASSWORD` with a disposable server; tests create separate schemas.
 
 [이슈·PR 작성 및 병합 규칙](docs/contributing.md)

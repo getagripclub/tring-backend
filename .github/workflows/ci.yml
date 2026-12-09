@@ -35,6 +35,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      - name: Check refresh-token rotation model
+        shell: bash
+        run: |
+          export TLC_JAR="$RUNNER_TEMP/tla2tools-v1.7.4.jar"
+          curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 60 \
+            --output "$TLC_JAR" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          ./scripts/check-tla.sh
       - name: Check migration history and select the upgrade baseline
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -60,3 +68,6 @@ jobs:
         env:
           TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
         run: ./gradlew build --no-daemon
+      - name: Smoke test the Docker Compose stack
+        timeout-minutes: 12
+        run: ./scripts/smoke-compose.sh
