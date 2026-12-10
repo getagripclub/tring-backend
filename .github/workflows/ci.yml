@@ -64,6 +64,10 @@ jobs:
           echo "TRING_TEST_BASE_MIGRATION=$version" >> "$GITHUB_ENV"
       - name: Test GitHub workflow policy
         run: node --test scripts/github-workflow.test.mjs
+      - name: Test PostgreSQL app deployment guardrails
+        run: |
+          bash -n scripts/deploy-postgres-app.sh
+          python3 scripts/deploy-postgres-app.test.py
       - name: Run PostgreSQL migrations and build
         env:
           TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
