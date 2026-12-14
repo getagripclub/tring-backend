@@ -182,6 +182,34 @@ class ApiDocsLocalProfileTest {
         assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
         assertThat(http.get("/docs").status).isEqualTo(401)
     }
+
+    @Test
+    fun `openapi describes the web session contract and independent authentication choices`() {
+        val spec = http.getAuthorized("/v3/api-docs", docsBasic(DOCS_USER, DOCS_PASSWORD))
+        assertThat(spec.status).isEqualTo(200)
+        val root = mapper.readTree(spec.body)
+        val cookie = root.path("components").path("securitySchemes").path("webSession")
+        assertThat(cookie.path("in").asString()).isEqualTo("cookie")
+        assertThat(cookie.path("name").asString()).isEqualTo("__Host-tring-session")
+
+        val paths = root.path("paths")
+        val handoff = paths.path("/auth/web/handoffs").path("post")
+        val issued = handoff.path("responses").path("201")
+        assertThat(issued.path("content").isObject).isTrue()
+        assertThat(handoff.path("security").size()).isEqualTo(1)
+        assertThat(handoff.path("security").get(0).has("bearer")).isTrue()
+        val session = paths.path("/auth/web/session")
+        val exchange = session.path("post").path("responses")
+        val logout = session.path("delete").path("responses")
+        assertThat(exchange.path("204").isObject).isTrue()
+        assertThat(logout.path("204").isObject).isTrue()
+
+        val personal = paths.path("/users/me").path("get").path("security")
+        assertThat(personal.size()).isEqualTo(2)
+        assertThat(personal.all { it.size() == 1 }).isTrue()
+        assertThat(personal.count { it.has("bearer") }).isEqualTo(1)
+        assertThat(personal.count { it.has("webSession") }).isEqualTo(1)
+    }
 }
 
 @SpringBootTest(

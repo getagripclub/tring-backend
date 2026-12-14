@@ -8,6 +8,7 @@ class AuthProperties {
     var jwtSecret: String = ""
     var accessTtl: Duration = Duration.ofMinutes(30)
     var refreshTtl: Duration = Duration.ofDays(14)
+    var webOrigin: String = ""
 }
 
 internal fun requirePositiveTtl(

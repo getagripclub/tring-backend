@@ -29,6 +29,14 @@ class OpenApiConfig {
                             "Admin routes use the same header with ADMIN_API_TOKEN.",
                     ),
             )
+            components.addSecuritySchemes(
+                WEB_SESSION_SCHEME,
+                SecurityScheme()
+                    .type(SecurityScheme.Type.APIKEY)
+                    .`in`(SecurityScheme.In.COOKIE)
+                    .name(WEB_SESSION_COOKIE)
+                    .description("Same-origin WebView cookie when WEB_AUTH_ORIGIN is configured. Writes also require that Origin."),
+            )
             openApi.components(components)
             val sample = formatApiInstant(SAMPLE_INSTANT, time.displayZone)
             describeTimeFields(openApi, sample, time.displayZone.id)
@@ -38,7 +46,8 @@ class OpenApiConfig {
                     .version("0.0.1")
                     .description(
                         "D-Day countdown API. Sign in with Google, Naver, Kakao, or Apple via POST /auth/oauth/{provider}. " +
-                            "Personal D-Days, monthly schedules, and the current user use an access JWT. " +
+                            "Personal D-Days, monthly schedules, and the current user accept an access JWT " +
+                            "or a same-origin WebView session when configured. " +
                             "Admin routes use ADMIN_API_TOKEN. " +
                             "Instants are stored in ${time.storageZone.id} and returned as ISO-8601 in " +
                             "${time.displayZone.id}, for example $sample. " +

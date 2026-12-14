@@ -85,7 +85,7 @@ Clients sign in only with Google, Naver, Kakao, or Apple. There is no email and 
 | `POST` | `/auth/oauth/{provider}` | Public | Exchange a provider token for a session |
 | `POST` | `/auth/refresh` | Refresh token in the JSON body | Rotate the refresh token and issue a new access token |
 | `POST` | `/auth/logout` | Refresh token in the JSON body | Delete that refresh token |
-| `GET` | `/users/me` | `Authorization: Bearer` access JWT | Current user |
+| `GET` | `/users/me` | Access JWT or WebView session | Current user |
 
 `provider` is `google`, `naver`, `kakao`, or `apple`, matched without case sensitivity. Any other value is `400` with `{"error":"Unsupported OAuth provider"}`.
 
@@ -114,7 +114,25 @@ The response is `200` and contains `accessToken`, `refreshToken`, `tokenType` (`
 
 Access tokens are HMAC-SHA256 JWTs. The filter checks the signature and expiry and does not look the token up. Access tokens are not revoked before they expire, and there is no access-token blacklist. Refresh tokens are 32 random bytes. Only their SHA-256 hash is stored. Each refresh revokes the presented token and returns a new one in the same family. Presenting a revoked refresh token again revokes that whole family, so a stolen predecessor cannot keep minting access tokens after the legitimate client has rotated. Refresh one token at a time and replace the stored refresh token on every success. Logout deletes only the refresh token you send. A session on another device keeps its own token.
 
-Sessions are stateless. CSRF protection is off because the client sends `Authorization` headers, not cookies.
+Native requests authenticate with their access JWT and use stateless Spring Security. WebView sessions use the proof and origin checks below.
+
+### WebView sessions
+
+Set `WEB_AUTH_ORIGIN` to the browser's canonical HTTPS origin, for example `https://app.example.com`, to enable the WebView session routes. Use one origin without a trailing slash, path, query, credentials, or explicit port 443. Serve the web UI and API through that same HTTPS origin. If route names overlap, the reverse proxy can expose the API under a prefix, for example by forwarding `/api/ddays` to the backend's `/ddays`. Leave the variable empty to keep the routes disabled.
+
+| Method | Path | Request | Success |
+| --- | --- | --- | --- |
+| `POST` | `/auth/web/handoffs` | Native access JWT and JSON `{"challenge":"..."}` | `201` with `{"code":"..."}` |
+| `POST` | `/auth/web/session` | Same-origin JSON `{"code":"...","verifier":"..."}` | `204` and a new session cookie |
+| `DELETE` | `/auth/web/session` | Same-origin request with the browser's session cookie, if present | `204` and an expired session cookie |
+
+The browser generates a fresh verifier from at least 32 random bytes and keeps it in the browser. Send only `challenge = BASE64URL(SHA256(verifier))` to native, with no base64 padding. The verifier accepts 43–128 ASCII characters in the PKCE unreserved alphabet. Native obtains the code with its own access JWT and returns only that code to the browser. The browser sends the code with its verifier to the exchange route. A code expires after 60 seconds. An incorrect verifier leaves a valid code available for the correct verifier. [S256 definition](https://www.rfc-editor.org/rfc/rfc7636#section-4.2)
+
+The exchange sets a new opaque `__Host-tring-session` cookie with `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`, and a 14-day lifetime. The backend stores hashes of the handoff code and the cookie value. Consuming the code, storing the new session, and revoking the session in any previous cookie are a single transaction. Logout revokes only the session in the supplied cookie and succeeds if the cookie is absent or expired. Issuance prunes expired handoffs, and a successful exchange prunes expired sessions. [Cookie prefix requirements](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes)
+
+The cookie can authenticate `/users/me`, `/ddays`, and `/schedules`. D-Day writes with a cookie, exchange, and WebView logout require exactly one `Origin` header matching `WEB_AUTH_ORIGIN`. An explicit `Authorization` header takes precedence over the cookie even if the header is invalid. No cross-origin credentialed API access is enabled. The handoff, exchange, logout, and responses authenticated by the cookie use `Cache-Control: no-store`. [Origin verification guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#checking-the-origin-header)
+
+Invalid input returns `400`. A missing native access JWT, rejected proof, expired handoff, or replay returns `401`. A rejected browser origin returns `403`. Disabled WebView session routes return `404`.
 
 ## Time
 
@@ -140,16 +158,16 @@ A request body that contains an instant accepts ISO-8601 with `Z` or a numeric o
 
 ## D-Days
 
-A signed-in user stores their own named dates. Send `Authorization: Bearer` with an access JWT. The id is a UUID generated by the server. A D-Day owned by someone else, and an id that does not exist, both respond `404` with the same `{"error":"D-Day was not found"}` body.
+A signed-in user stores their own named dates. Authenticate with an access JWT or a WebView session cookie. For writes with a cookie, send the configured same-origin `Origin`. The id is a UUID generated by the server. A D-Day owned by someone else, and an id that does not exist, both respond `404` with the same `{"error":"D-Day was not found"}` body.
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/ddays` | Bearer access JWT | Create a D-Day. `201` and the created item |
-| `GET` | `/ddays` | Bearer access JWT | List one page of the caller's D-Days |
-| `GET` | `/ddays/{id}` | Bearer access JWT | Get one of the caller's D-Days |
-| `PUT` | `/ddays/{id}` | Bearer access JWT | Replace `name` and `date` |
-| `PATCH` | `/ddays/{id}` | Bearer access JWT | Replace `name` and `date` |
-| `DELETE` | `/ddays/{id}` | Bearer access JWT | Delete one of the caller's D-Days. `204` |
+| `POST` | `/ddays` | Bearer JWT or WebView cookie + Origin | Create a D-Day. `201` and the created item |
+| `GET` | `/ddays` | Bearer JWT or WebView cookie | List one page of the caller's D-Days |
+| `GET` | `/ddays/{id}` | Bearer JWT or WebView cookie | Get one of the caller's D-Days |
+| `PUT` | `/ddays/{id}` | Bearer JWT or WebView cookie + Origin | Replace `name` and `date` |
+| `PATCH` | `/ddays/{id}` | Bearer JWT or WebView cookie + Origin | Replace `name` and `date` |
+| `DELETE` | `/ddays/{id}` | Bearer JWT or WebView cookie + Origin | Delete one of the caller's D-Days. `204` |
 
 Create and update body:
 
@@ -170,7 +188,7 @@ Response:
 }
 ```
 
-`name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. `days` is computed when the response is built and is not stored. The sample `days` of 25 is today 2026-11-30 in Asia/Seoul and a date of 2026-12-25. `createdAt` and `updatedAt` are UTC instants rendered at `+09:00`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
+`name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. `days` is computed when the response is built and is not stored. The sample `days` of 25 is today 2026-11-30 in Asia/Seoul and a date of 2026-12-25. `createdAt` and `updatedAt` are UTC instants rendered at `+09:00`. Validation failures are `400` with `{"error":"..."}`. Missing or invalid credentials return `401`.
 
 `GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
 
@@ -206,7 +224,7 @@ GET /ddays?sort=updatedAt,asc
 
 ## Monthly schedule
 
-`GET /schedules?year=2026&month=12` returns the caller's D-Days and the stored special days for that month in one response. There is no paging. Send `Authorization: Bearer` with an access JWT. A missing or invalid token is `401`.
+`GET /schedules?year=2026&month=12` returns the caller's D-Days and the stored special days for that month in one response. There is no paging. Authenticate with an access JWT or a WebView session cookie. Missing or invalid credentials return `401`.
 
 `year` is required, from 1900 through 2100. `month` is required, from 1 through 12. A missing or invalid value is `400` with `{"error":"..."}`.
 
@@ -239,6 +257,7 @@ D-Days are only the caller's rows whose `date` falls in the month, including the
 | `JWT_SECRET` | none | HMAC key, UTF-8, at least 32 bytes. Do not commit it. |
 | `JWT_ACCESS_TTL` | `30m` | Access token lifetime. A Spring `Duration`, such as `30m` or `1h`. |
 | `JWT_REFRESH_TTL` | `14d` | Refresh token lifetime. |
+| `WEB_AUTH_ORIGIN` | none | Canonical HTTPS origin for WebView session exchange and cookie-authenticated writes. An empty value disables WebView sessions. |
 | `API_DOCS_ENABLED` | `false` | `true`는 Scalar(`/docs`)와 OpenAPI(`/v3/api-docs`)를 켭니다. `local`이 아닐 때 `API_DOCS_USERNAME`과 `API_DOCS_PASSWORD`가 둘 다 없으면 기동하지 않습니다. |
 | `API_DOCS_USERNAME` | none | 문서 UI와 OpenAPI 스펙의 HTTP Basic 사용자 이름입니다. |
 | `API_DOCS_PASSWORD` | none | 문서용 HTTP Basic 비밀번호입니다. 커밋하지 않습니다. 기동 시 BCrypt 해시로만 보관하며, 최대 72바이트입니다. |

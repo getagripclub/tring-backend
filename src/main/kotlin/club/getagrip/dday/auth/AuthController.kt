@@ -83,5 +83,6 @@ class UserController(
     @GetMapping("/users/me")
     @Operation(summary = "Get the signed-in user")
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun me(): UserResponse = authService.currentUser()
 }

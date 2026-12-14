@@ -8,6 +8,9 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.invoke
@@ -18,7 +21,10 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+import org.springframework.security.web.util.matcher.OrRequestMatcher
 import org.springframework.web.filter.OncePerRequestFilter
+import java.util.UUID
 
 const val BEARER_SCHEME = "bearer"
 
@@ -48,8 +54,10 @@ class SecurityConfig {
         http: HttpSecurity,
         accessTokens: AccessTokens,
         apiDocs: ApiDocsCredentials,
+        authProperties: AuthProperties,
+        webSessions: WebSessionService,
     ): SecurityFilterChain {
-        val filter = AccessTokenFilter(accessTokens)
+        val filter = AccessTokenFilter(accessTokens, webSessions, WebSessionOrigin(authProperties.webOrigin))
         http {
             csrf { disable() }
             logout { disable() }
@@ -71,6 +79,7 @@ class SecurityConfig {
                 authorize("/holidays", permitAll)
                 authorize("/holidays/**", permitAll)
                 authorize("/admin/**", permitAll)
+                authorize(WEB_HANDOFF_PATH, authenticated)
                 authorize("/auth/**", permitAll)
                 if (!apiDocs.active) {
                     for (pattern in ApiDocs.securityMatchers) {
@@ -89,28 +98,65 @@ class SecurityConfig {
 
 private class AccessTokenFilter(
     private val accessTokens: AccessTokens,
+    private val webSessions: WebSessionService,
+    private val webOrigin: WebSessionOrigin,
 ) : OncePerRequestFilter() {
+    private val paths = PathPatternRequestMatcher.withDefaults()
+    private val handoff = paths.matcher(WEB_HANDOFF_PATH)
+    private val browserSession = paths.matcher(WEB_SESSION_PATH)
+    private val ddayResource = OrRequestMatcher(paths.matcher("/ddays"), paths.matcher("/ddays/{id}"))
+    private val personalReadResource = OrRequestMatcher(paths.matcher("/users/me"), paths.matcher("/schedules"))
+
     override fun doFilterInternal(
         request: HttpServletRequest,
         response: HttpServletResponse,
         filterChain: FilterChain,
     ) {
-        val bearer = bearerToken(request.getHeader("Authorization"))
-        if (bearer != null) {
-            val userId = accessTokens.verify(bearer)
+        val isBrowserSession = browserSession.matches(request)
+        if (isBrowserSession || handoff.matches(request)) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+            if (!webOrigin.enabled) {
+                JsonSecurityErrors.write(response, HttpStatus.NOT_FOUND, "Not Found")
+                return
+            }
+            if (isBrowserSession && request.method in SESSION_MUTATIONS && !webOrigin.matches(request)) {
+                JsonSecurityErrors.write(response, HttpStatus.FORBIDDEN, JsonSecurityErrors.FORBIDDEN)
+                return
+            }
+        }
+
+        val authorization = request.getHeaders(HttpHeaders.AUTHORIZATION).toList()
+        if (authorization.isNotEmpty()) {
+            val userId = bearerToken(authorization.singleOrNull())?.let(accessTokens::verify)
+            if (userId != null) authenticate(userId)
+        } else if (webOrigin.enabled && acceptsWebSession(request)) {
+            val userId = request.webSessionCookie()?.let(webSessions::sessionUser)
             if (userId != null) {
-                val authentication =
-                    UsernamePasswordAuthenticationToken(
-                        userId,
-                        null,
-                        listOf(SimpleGrantedAuthority("ROLE_USER")),
-                    )
-                val context = SecurityContextHolder.createEmptyContext()
-                context.authentication = authentication
-                SecurityContextHolder.setContext(context)
+                response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+                if (request.method !in READ_METHODS && !webOrigin.matches(request)) {
+                    JsonSecurityErrors.write(response, HttpStatus.FORBIDDEN, JsonSecurityErrors.FORBIDDEN)
+                    return
+                }
+                authenticate(userId)
             }
         }
         filterChain.doFilter(request, response)
+    }
+
+    private fun acceptsWebSession(request: HttpServletRequest): Boolean {
+        val method = request.method
+        return if (method in READ_METHODS) {
+            ddayResource.matches(request) || personalReadResource.matches(request)
+        } else {
+            method in DDAY_MUTATIONS && ddayResource.matches(request)
+        }
+    }
+
+    private fun authenticate(userId: UUID) {
+        val context = SecurityContextHolder.createEmptyContext()
+        context.authentication =
+            UsernamePasswordAuthenticationToken(userId, null, listOf(SimpleGrantedAuthority("ROLE_USER")))
+        SecurityContextHolder.setContext(context)
     }
 
     private fun bearerToken(header: String?): String? {
@@ -130,5 +176,8 @@ private class AccessTokenFilter(
 
     private companion object {
         const val MAX_BEARER_LENGTH = 4096
+        val READ_METHODS = setOf(HttpMethod.GET.name(), HttpMethod.HEAD.name())
+        val SESSION_MUTATIONS = setOf(HttpMethod.POST.name(), HttpMethod.DELETE.name())
+        val DDAY_MUTATIONS = setOf(HttpMethod.POST.name(), HttpMethod.PUT.name(), HttpMethod.PATCH.name(), HttpMethod.DELETE.name())
     }
 }

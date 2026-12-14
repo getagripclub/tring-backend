@@ -1,6 +1,7 @@
 package club.getagrip.dday.schedule
 
 import club.getagrip.dday.auth.BEARER_SCHEME
+import club.getagrip.dday.auth.WEB_SESSION_SCHEME
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
@@ -26,6 +27,7 @@ class ScheduleController(
                 "month is required and must be from 1 through 12.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun list(
         @Parameter(description = "Calendar year, from 1900 through 2100", required = true)
         @RequestParam(required = false)

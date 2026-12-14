@@ -1,6 +1,7 @@
 package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.BEARER_SCHEME
+import club.getagrip.dday.auth.WEB_SESSION_SCHEME
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
@@ -31,6 +32,7 @@ class DdayController(
     @PostMapping("/ddays")
     @Operation(summary = "Create a D-Day for the signed-in user")
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun create(
         @Valid @RequestBody request: DdayWriteRequest,
     ): ResponseEntity<DdayResponse> = ResponseEntity.status(HttpStatus.CREATED).body(ddays.create(request))
@@ -45,6 +47,7 @@ class DdayController(
                 "The default order is date ascending, then id ascending as a stable tiebreaker.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     @Parameter(
         name = "sort",
         `in` = ParameterIn.QUERY,
@@ -78,6 +81,7 @@ class DdayController(
     @GetMapping("/ddays/{id}")
     @Operation(summary = "Get one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun get(
         @PathVariable id: UUID,
     ): DdayResponse = ddays.get(id)
@@ -85,6 +89,7 @@ class DdayController(
     @PutMapping("/ddays/{id}")
     @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun replace(
         @PathVariable id: UUID,
         @Valid @RequestBody request: DdayWriteRequest,
@@ -93,6 +98,7 @@ class DdayController(
     @PatchMapping("/ddays/{id}")
     @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun update(
         @PathVariable id: UUID,
         @Valid @RequestBody request: DdayWriteRequest,
@@ -101,6 +107,7 @@ class DdayController(
     @DeleteMapping("/ddays/{id}")
     @Operation(summary = "Delete one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
+    @SecurityRequirement(name = WEB_SESSION_SCHEME)
     fun delete(
         @PathVariable id: UUID,
     ): ResponseEntity<Void> {

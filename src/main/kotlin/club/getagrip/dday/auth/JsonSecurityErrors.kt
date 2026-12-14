@@ -21,7 +21,7 @@ object JsonSecurityErrors {
             write(response, HttpStatus.FORBIDDEN, FORBIDDEN)
         }
 
-    private fun write(
+    internal fun write(
         response: HttpServletResponse,
         status: HttpStatus,
         message: String,
