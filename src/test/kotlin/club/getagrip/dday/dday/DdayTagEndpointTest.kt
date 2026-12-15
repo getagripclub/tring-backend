@@ -83,6 +83,53 @@ class DdayTagEndpointTest {
         assertThat(mapper.readTree(http.get("/ddays/$ownDday/tags", owner).body).size()).isZero()
     }
 
+    @Test
+    fun `combines tag and visibility before paging and hides repeated calendar entries`() {
+        val owner = signIn()
+        val tag = id(http.post("/dday-tags", """{"name":"Travel"}""", owner), 201)
+        val untagged =
+            id(http.post("/ddays", """{"name":"Other","date":"2026-12-01","hidden":true}""", owner), 201)
+        val visible = id(createDday(owner, "Visible"), 201)
+        val hidden =
+            id(
+                http.post(
+                    "/ddays",
+                    """{"name":"Recurring private","date":"2026-12-25","repeat":"WEEKLY","hidden":true}""",
+                    owner,
+                ),
+                201,
+            )
+        for (dday in listOf(visible, hidden)) {
+            assertThat(http.put("/ddays/$dday/tags", """{"tagIds":["$tag"]}""", owner).status).isEqualTo(200)
+        }
+
+        val ownedHidden = http.get("/ddays?visibility=hidden&tagId=$tag&size=1", owner)
+        assertThat(ownedHidden.status).isEqualTo(200)
+        val page = mapper.readTree(ownedHidden.body)
+        assertThat(page.path("totalElements").asInt()).isEqualTo(1)
+        assertThat(
+            page
+                .path("content")
+                .get(0)
+                .path("id")
+                .asString(),
+        ).isEqualTo(hidden)
+        assertThat(page.path("hasNext").asBoolean()).isFalse()
+        val defaultPage = mapper.readTree(http.get("/ddays?tagId=$tag", owner).body)
+        assertThat(
+            defaultPage
+                .path("content")
+                .get(0)
+                .path("id")
+                .asString(),
+        ).isEqualTo(visible)
+        assertThat(defaultPage.path("totalElements").asInt()).isEqualTo(1)
+        val all = mapper.readTree(http.get("/ddays?visibility=all&tagId=$tag", owner).body)
+        assertThat(all.path("totalElements").asInt()).isEqualTo(2)
+        assertThat(all.path("content").map { it.path("id").asString() }).doesNotContain(untagged)
+        assertThat(mapper.readTree(http.get("/schedules?year=2027&month=1", owner).body).path("ddays")).isEmpty()
+    }
+
     private fun signIn(): String {
         val subject = UUID.randomUUID().toString()
         val response = http.post("/auth/oauth/google", oauthLoginJson(subject, "$subject@example.com"))
