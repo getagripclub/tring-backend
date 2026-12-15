@@ -19,6 +19,7 @@ data class StoredDday(
     val updatedAt: Instant,
     val startDate: LocalDate? = null,
     val repeat: DdayRepeat = DdayRepeat.NONE,
+    val hidden: Boolean = false,
 )
 
 @Repository
@@ -30,8 +31,8 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule)
-                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt, :startDate, :repeat)
+                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule, hidden)
+                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt, :startDate, :repeat, :hidden)
                 """.trimIndent(),
             ).param("id", dday.id)
             .param("userId", dday.userId)
@@ -39,6 +40,7 @@ class DdayRepository(
             .param("targetDate", dday.date)
             .param("startDate", dday.startDate, Types.DATE)
             .param("repeat", dday.repeat.name)
+            .param("hidden", dday.hidden)
             .param("createdAt", instants.bind(dday.createdAt))
             .param("updatedAt", instants.bind(dday.updatedAt))
             .update()
@@ -51,7 +53,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule
+                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule, hidden
                 FROM dday
                 WHERE id = :id AND user_id = :userId
                 """.trimIndent(),
@@ -61,10 +63,14 @@ class DdayRepository(
             .optional()
             .orElse(null)
 
-    internal fun countOwned(userId: UUID): Long =
+    internal fun countOwned(
+        userId: UUID,
+        hidden: Boolean?,
+    ): Long =
         jdbc
-            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId")
+            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId AND $VISIBILITY_FILTER")
             .param("userId", userId)
+            .param("hiddenFilter", hidden, Types.BOOLEAN)
             .query(Long::class.java)
             .single()
 
@@ -73,18 +79,21 @@ class DdayRepository(
         sort: List<DdayOrder>,
         limit: Int,
         offset: Long,
+        hidden: Boolean?,
     ): List<StoredDday> {
         val orderBy = ddayOrderBy(sort)
         return jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule
+                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule, hidden
                 FROM dday
                 WHERE user_id = :userId
+                  AND $VISIBILITY_FILTER
                 ORDER BY $orderBy
                 LIMIT :limit OFFSET :offset
                 """.trimIndent(),
             ).param("userId", userId)
+            .param("hiddenFilter", hidden, Types.BOOLEAN)
             .param("limit", limit)
             .param("offset", offset)
             .query { rs, _ -> rs.toDday() }
@@ -99,9 +108,10 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule
+                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule, hidden
                 FROM dday
                 WHERE user_id = :userId
+                  AND NOT hidden
                   AND (target_date >= :from OR repeat_rule <> 'NONE')
                   AND COALESCE(start_date, target_date) <= :to
                 ORDER BY target_date ASC, created_at ASC, id ASC
@@ -118,7 +128,7 @@ class DdayRepository(
                 .sql(
                     """
                     UPDATE dday
-                    SET name = :name, target_date = :targetDate, start_date = :startDate, repeat_rule = :repeat, updated_at = :updatedAt
+                    SET name = :name, target_date = :targetDate, start_date = :startDate, repeat_rule = :repeat, hidden = :hidden, updated_at = :updatedAt
                     WHERE id = :id AND user_id = :userId
                     """.trimIndent(),
                 ).param("id", dday.id)
@@ -127,6 +137,7 @@ class DdayRepository(
                 .param("targetDate", dday.date)
                 .param("startDate", dday.startDate, Types.DATE)
                 .param("repeat", dday.repeat.name)
+                .param("hidden", dday.hidden)
                 .param("updatedAt", instants.bind(dday.updatedAt))
                 .update()
         return rows == 1
@@ -159,5 +170,10 @@ class DdayRepository(
             updatedAt = utcInstant("updated_at"),
             startDate = getObject("start_date", LocalDate::class.java),
             repeat = DdayRepeat.valueOf(getString("repeat_rule")),
+            hidden = getBoolean("hidden"),
         )
+
+    private companion object {
+        const val VISIBILITY_FILTER = "(:hiddenFilter IS NULL OR hidden = :hiddenFilter)"
+    }
 }

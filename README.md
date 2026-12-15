@@ -165,6 +165,7 @@ Response:
   "name": "Trip",
   "date": "2026-12-25",
   "days": 25,
+  "hidden": false,
   "createdAt": "2026-11-30T08:55:00.123+09:00",
   "updatedAt": "2026-11-30T08:55:00.123+09:00"
 }
@@ -175,6 +176,10 @@ Response:
 For a period, pass optional `startDate` (inclusive, on or before `date`); `date` remains the inclusive end and countdown target. `repeat` accepts `NONE`, `WEEKLY`, `BIWEEKLY`, `MONTHLY`, or `YEARLY`. The first start date (or `date` for a single day) anchors the recurrence. Months without the requested day are skipped, and periods keep their original length, up to 366 days when recurring. Updates that omit both new fields preserve existing settings. To remove the start date, send `clearStartDate: true`; to disable repetition, send `repeat: "NONE"`. When absent, these optional response fields are omitted.
 
 `GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
+
+D-Days expose a boolean `hidden`. New D-Days are visible by default. To hide or unhide one, include `"hidden": true` or `"hidden": false` in the usual write body. Omitting it on update preserves the previous value. Its owner may still open a hidden item by ID.
+
+`GET /ddays` accepts `visibility=visible` (default), `visibility=hidden`, or `visibility=all`. The filter applies before counting and pagination. When `visibility` is omitted, `includeHidden=true` is an alias for `visibility=all`. The monthly calendar never includes hidden D-Days.
 
 ```text
 GET /ddays?page=0&size=20&sort=date,asc
@@ -192,6 +197,7 @@ GET /ddays?sort=updatedAt,asc
       "name": "Trip",
       "date": "2026-12-25",
       "days": 25,
+  "hidden": false,
       "createdAt": "2026-11-30T08:55:00.123+09:00",
       "updatedAt": "2026-11-30T08:55:00.123+09:00"
     }
@@ -224,6 +230,7 @@ The response contains only the caller’s events that intersect the selected mon
       "name": "Trip",
       "date": "2026-12-25",
       "days": 25,
+  "hidden": false,
       "createdAt": "2026-11-30T08:55:00.123+09:00",
       "updatedAt": "2026-11-30T08:55:00.123+09:00"
     }

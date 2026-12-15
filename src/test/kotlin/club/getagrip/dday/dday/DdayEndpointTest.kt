@@ -261,6 +261,70 @@ class DdayEndpointTest(
         assertThat(count("dday")).isEqualTo(1)
     }
 
+    @Test
+    fun `visibility filters before paging and hidden rows stay owner only`() {
+        val owner = signIn()
+        val other = signIn()
+        val created =
+            http.post(
+                "/ddays",
+                """{"name":"Hidden","date":"2026-12-01","hidden":true}""",
+                owner.access,
+            )
+        assertThat(created.status).isEqualTo(201)
+        val hidden = mapper.readTree(created.body)
+        val id = hidden.path("id").asString()
+        assertThat(hidden.path("hidden").asBoolean()).isTrue()
+        val visible = http.post("/ddays", body("Visible", "2026-12-02"), owner.access)
+        assertThat(visible.status).isEqualTo(201)
+        assertThat(mapper.readTree(visible.body).path("hidden").asBoolean()).isFalse()
+        assertThat(http.get("/ddays/$id", other.access).status).isEqualTo(404)
+        assertEmptyPage(http.get("/ddays?visibility=all", other.access).body)
+
+        val defaultPage = mapper.readTree(http.get("/ddays?size=1", owner.access).body)
+        assertThat(dates(defaultPage)).containsExactly("2026-12-02")
+        assertThat(defaultPage.path("totalElements").asInt()).isEqualTo(1)
+        assertThat(defaultPage.path("hasNext").asBoolean()).isFalse()
+
+        val hiddenPage = mapper.readTree(http.get("/ddays?visibility=hidden&size=1", owner.access).body)
+        assertThat(dates(hiddenPage)).containsExactly("2026-12-01")
+        assertThat(hiddenPage.path("totalElements").asInt()).isEqualTo(1)
+        val allPage = mapper.readTree(http.get("/ddays?visibility=all&size=1&page=1", owner.access).body)
+        assertThat(dates(allPage)).containsExactly("2026-12-02")
+        assertThat(allPage.path("totalElements").asInt()).isEqualTo(2)
+        val compatibility = mapper.readTree(http.get("/ddays?includeHidden=true", owner.access).body)
+        assertThat(dates(compatibility)).containsExactly("2026-12-01", "2026-12-02")
+        val explicitVisible = mapper.readTree(http.get("/ddays?includeHidden=true&visibility=visible", owner.access).body)
+        assertThat(dates(explicitVisible)).containsExactly("2026-12-02")
+        assertError(http.get("/ddays?visibility=unknown", owner.access), "visibility must be visible, hidden, or all")
+
+        val monthly = mapper.readTree(http.get("/schedules?year=2026&month=12", owner.access).body)
+        assertThat(monthly.path("ddays")).hasSize(1)
+        assertThat(
+            monthly
+                .path("ddays")
+                .get(0)
+                .path("name")
+                .asString(),
+        ).isEqualTo("Visible")
+        assertThat(http.get("/ddays/$id", owner.access).status).isEqualTo(200)
+        val legacy = http.put("/ddays/$id", body("Still hidden", "2026-12-01"), owner.access)
+        assertThat(legacy.status).isEqualTo(200)
+        assertThat(mapper.readTree(legacy.body).path("hidden").asBoolean()).isTrue()
+
+        val unhidden =
+            http.patch(
+                "/ddays/$id",
+                """{"name":"Now visible","date":"2026-12-01","hidden":false}""",
+                owner.access,
+            )
+        assertThat(unhidden.status).isEqualTo(200)
+        assertThat(mapper.readTree(unhidden.body).path("hidden").asBoolean()).isFalse()
+        assertEmptyPage(http.get("/ddays?visibility=hidden", owner.access).body)
+        val updatedCalendar = mapper.readTree(http.get("/schedules?year=2026&month=12", owner.access).body)
+        assertThat(updatedCalendar.path("ddays")).hasSize(2)
+    }
+
     private fun assertError(
         result: HttpResult,
         message: String,
