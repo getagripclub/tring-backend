@@ -70,6 +70,43 @@ class DdayEndpointTest(
     }
 
     @Test
+    fun `changes weekly monthly and yearly recurrence and disables future occurrences`() {
+        val user = signIn()
+
+        fun payload(repeat: String) = """{"name":"Habit","date":"2026-12-21","repeat":"$repeat"}"""
+
+        fun occurrenceDates(month: Int): List<String> {
+            val response = http.get("/schedules?year=2027&month=$month", user.access)
+            assertThat(response.status).isEqualTo(200)
+            val entries = mapper.readTree(response.body).path("ddays")
+            return (0 until entries.size()).map { entries.get(it).path("date").asString() }
+        }
+
+        val created = http.post("/ddays", payload("WEEKLY"), user.access)
+        assertThat(created.status).isEqualTo(201)
+        val item = mapper.readTree(created.body)
+        val id = item.path("id").asString()
+        assertThat(item.path("repeat").asString()).isEqualTo("WEEKLY")
+        assertThat(occurrenceDates(1)).containsExactly("2027-01-04", "2027-01-11", "2027-01-18", "2027-01-25")
+
+        val monthly = http.patch("/ddays/$id", payload("MONTHLY"), user.access)
+        assertThat(monthly.status).isEqualTo(200)
+        assertThat(mapper.readTree(monthly.body).path("repeat").asString()).isEqualTo("MONTHLY")
+        assertThat(occurrenceDates(1)).containsExactly("2027-01-21")
+
+        val yearly = http.put("/ddays/$id", payload("YEARLY"), user.access)
+        assertThat(yearly.status).isEqualTo(200)
+        assertThat(mapper.readTree(yearly.body).path("repeat").asString()).isEqualTo("YEARLY")
+        assertThat(occurrenceDates(1)).isEmpty()
+        assertThat(occurrenceDates(12)).containsExactly("2027-12-21")
+
+        val disabled = http.patch("/ddays/$id", payload("NONE"), user.access)
+        assertThat(disabled.status).isEqualTo(200)
+        assertThat(mapper.readTree(disabled.body).has("repeat")).isFalse()
+        assertThat(occurrenceDates(12)).isEmpty()
+    }
+
+    @Test
     fun `creates lists gets updates and deletes the callers ddays`() {
         val user = signIn()
         assertEmptyPage(http.get("/ddays", user.access).body)
