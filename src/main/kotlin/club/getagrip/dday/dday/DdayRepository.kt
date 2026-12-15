@@ -66,11 +66,13 @@ class DdayRepository(
     internal fun countOwned(
         userId: UUID,
         hidden: Boolean?,
+        tagId: UUID? = null,
     ): Long =
         jdbc
-            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId AND $VISIBILITY_FILTER")
+            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId AND $VISIBILITY_FILTER" + tagFilter(tagId))
             .param("userId", userId)
             .param("hiddenFilter", hidden, Types.BOOLEAN)
+            .bindTag(tagId)
             .query(Long::class.java)
             .single()
 
@@ -80,6 +82,7 @@ class DdayRepository(
         limit: Int,
         offset: Long,
         hidden: Boolean?,
+        tagId: UUID? = null,
     ): List<StoredDday> {
         val orderBy = ddayOrderBy(sort)
         return jdbc
@@ -88,12 +91,13 @@ class DdayRepository(
                 SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule, hidden
                 FROM dday
                 WHERE user_id = :userId
-                  AND $VISIBILITY_FILTER
+                  AND $VISIBILITY_FILTER${tagFilter(tagId)}
                 ORDER BY $orderBy
                 LIMIT :limit OFFSET :offset
                 """.trimIndent(),
             ).param("userId", userId)
             .param("hiddenFilter", hidden, Types.BOOLEAN)
+            .bindTag(tagId)
             .param("limit", limit)
             .param("offset", offset)
             .query { rs, _ -> rs.toDday() }
@@ -159,6 +163,17 @@ class DdayRepository(
                 .update()
         return rows == 1
     }
+
+    private fun tagFilter(tagId: UUID?): String =
+        if (tagId == null) {
+            ""
+        } else {
+            " AND EXISTS (SELECT 1 FROM dday_tag_assignment a " +
+                "WHERE a.user_id = dday.user_id AND a.dday_id = dday.id AND a.tag_id = :tagId)"
+        }
+
+    private fun JdbcClient.StatementSpec.bindTag(tagId: UUID?): JdbcClient.StatementSpec =
+        if (tagId == null) this else param("tagId", tagId)
 
     private fun ResultSet.toDday(): StoredDday =
         StoredDday(

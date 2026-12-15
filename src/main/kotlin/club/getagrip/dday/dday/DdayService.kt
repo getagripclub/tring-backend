@@ -48,15 +48,16 @@ class DdayService(
         sort: List<String>?,
         visibility: String? = null,
         includeHidden: Boolean = false,
+        tagId: UUID? = null,
     ): DdayPageResponse {
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
         val userId = currentUserId()
         val hidden = visibilityFilter(visibility, includeHidden)
-        val total = ddays.countOwned(userId, hidden)
+        val total = ddays.countOwned(userId, hidden, tagId)
         val offset = index.toLong() * pageSize.toLong()
-        val rows = ddays.listOwned(userId, orders, pageSize, offset, hidden)
+        val rows = ddays.listOwned(userId, orders, pageSize, offset, hidden, tagId)
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(
             content = rows.map { it.toApiResponse(calendar) },

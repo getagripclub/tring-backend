@@ -212,6 +212,8 @@ GET /ddays?sort=updatedAt,asc
 
 `content` uses the same item shape as the other D-Day responses. `totalPages` is 0 when the caller has no D-Days. A page past the end is empty and `hasNext` is false.
 
+태그 관리·연결과 디데이 목록 필터는 [디데이 태그 API](docs/dday-tags.md)를 참고하세요.
+
 ## Monthly schedule
 
 `GET /schedules?year=2026&month=12` returns the caller's D-Days and the stored special days for that month in one response. There is no paging. Send `Authorization: Bearer` with an access JWT. A missing or invalid token is `401`.
