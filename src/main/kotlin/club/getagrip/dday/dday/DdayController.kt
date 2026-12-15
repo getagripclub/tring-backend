@@ -77,11 +77,13 @@ class DdayController(
         @Parameter(description = "Compatibility flag: include hidden rows when visibility is omitted.")
         @RequestParam(name = "includeHidden", defaultValue = "false")
         includeHidden: Boolean,
+        @RequestParam(required = false)
+        tagId: UUID?,
         request: WebRequest,
     ): DdayPageResponse {
         // List<String> would split "date,asc" on the comma. Raw values keep field and direction together.
         val sort = request.getParameterValues("sort")?.toList()
-        return ddays.list(page, size, sort, visibility, includeHidden)
+        return ddays.list(page, size, sort, visibility, includeHidden, tagId)
     }
 
     @GetMapping("/ddays/{id}")
