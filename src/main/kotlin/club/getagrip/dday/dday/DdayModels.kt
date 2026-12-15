@@ -24,6 +24,7 @@ data class DdayWriteRequest(
     val startDate: LocalDate? = null,
     val clearStartDate: Boolean = false,
     val repeat: DdayRepeat? = null,
+    val hidden: Boolean? = null,
 )
 
 data class DdayResponse(
@@ -44,6 +45,7 @@ data class DdayResponse(
     val startDate: LocalDate? = null,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val repeat: DdayRepeat? = null,
+    val hidden: Boolean = false,
 )
 
 internal fun StoredDday.toApiResponse(calendar: Clock): DdayResponse {
@@ -57,6 +59,7 @@ internal fun StoredDday.toApiResponse(calendar: Clock): DdayResponse {
         updatedAt = updatedAt,
         startDate = startDate,
         repeat = repeat.takeUnless { it == DdayRepeat.NONE },
+        hidden = hidden,
     )
 }
 

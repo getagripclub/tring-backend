@@ -68,11 +68,20 @@ class DdayController(
         )
         @RequestParam(name = "size", defaultValue = "20")
         size: Int,
+        @Parameter(
+            description = "Filter visibility before paging (visible by default).",
+            schema = Schema(type = "string", allowableValues = ["visible", "hidden", "all"], defaultValue = "visible"),
+        )
+        @RequestParam(name = "visibility", required = false)
+        visibility: String?,
+        @Parameter(description = "Compatibility flag: include hidden rows when visibility is omitted.")
+        @RequestParam(name = "includeHidden", defaultValue = "false")
+        includeHidden: Boolean,
         request: WebRequest,
     ): DdayPageResponse {
         // List<String> would split "date,asc" on the comma. Raw values keep field and direction together.
         val sort = request.getParameterValues("sort")?.toList()
-        return ddays.list(page, size, sort)
+        return ddays.list(page, size, sort, visibility, includeHidden)
     }
 
     @GetMapping("/ddays/{id}")
@@ -83,7 +92,7 @@ class DdayController(
     ): DdayResponse = ddays.get(id)
 
     @PutMapping("/ddays/{id}")
-    @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
+    @Operation(summary = "Update the name, date and optional visibility of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun replace(
         @PathVariable id: UUID,
@@ -91,7 +100,7 @@ class DdayController(
     ): DdayResponse = ddays.update(id, request)
 
     @PatchMapping("/ddays/{id}")
-    @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
+    @Operation(summary = "Update the name, date and optional visibility of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun update(
         @PathVariable id: UUID,

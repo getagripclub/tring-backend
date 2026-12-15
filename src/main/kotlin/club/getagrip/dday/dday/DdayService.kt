@@ -32,6 +32,7 @@ class DdayService(
                 date = date,
                 startDate = requireStartDate(request, date),
                 repeat = request.repeat ?: DdayRepeat.NONE,
+                hidden = request.hidden ?: false,
                 createdAt = now,
                 updatedAt = now,
             )
@@ -45,14 +46,17 @@ class DdayService(
         page: Int,
         size: Int,
         sort: List<String>?,
+        visibility: String? = null,
+        includeHidden: Boolean = false,
     ): DdayPageResponse {
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
         val userId = currentUserId()
-        val total = ddays.countOwned(userId)
+        val hidden = visibilityFilter(visibility, includeHidden)
+        val total = ddays.countOwned(userId, hidden)
         val offset = index.toLong() * pageSize.toLong()
-        val rows = ddays.listOwned(userId, orders, pageSize, offset)
+        val rows = ddays.listOwned(userId, orders, pageSize, offset, hidden)
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(
             content = rows.map { it.toApiResponse(calendar) },
@@ -93,6 +97,7 @@ class DdayService(
                 date = date,
                 startDate = requireStartDate(request, date, existing.startDate),
                 repeat = request.repeat ?: existing.repeat,
+                hidden = request.hidden ?: existing.hidden,
                 updatedAt = currentTime(),
             )
         validateRecurringRange(updated)
@@ -108,6 +113,18 @@ class DdayService(
             throw notFound()
         }
     }
+
+    private fun visibilityFilter(
+        visibility: String?,
+        includeHidden: Boolean,
+    ): Boolean? =
+        when (visibility) {
+            null -> if (includeHidden) null else false
+            "visible" -> false
+            "hidden" -> true
+            "all" -> null
+            else -> throw AuthRejectedException(HttpStatus.BAD_REQUEST, "visibility must be visible, hidden, or all")
+        }
 
     private fun currentUserId(): UUID = authService.currentUser().id
 
