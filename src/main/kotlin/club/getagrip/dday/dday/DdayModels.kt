@@ -1,5 +1,6 @@
 package club.getagrip.dday.dday
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Constraint
 import jakarta.validation.ConstraintValidator
@@ -20,6 +21,9 @@ data class DdayWriteRequest(
     val name: String? = null,
     @field:NotNull(message = "is required")
     val date: LocalDate? = null,
+    val startDate: LocalDate? = null,
+    val clearStartDate: Boolean = false,
+    val repeat: DdayRepeat? = null,
 )
 
 data class DdayResponse(
@@ -36,6 +40,10 @@ data class DdayResponse(
     val days: Long,
     val createdAt: Instant,
     val updatedAt: Instant,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val startDate: LocalDate? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val repeat: DdayRepeat? = null,
 )
 
 internal fun StoredDday.toApiResponse(calendar: Clock): DdayResponse {
@@ -47,6 +55,8 @@ internal fun StoredDday.toApiResponse(calendar: Clock): DdayResponse {
         days = ChronoUnit.DAYS.between(today, date),
         createdAt = createdAt,
         updatedAt = updatedAt,
+        startDate = startDate,
+        repeat = repeat.takeUnless { it == DdayRepeat.NONE },
     )
 }
 

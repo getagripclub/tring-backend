@@ -35,6 +35,78 @@ class DdayEndpointTest(
     }
 
     @Test
+    fun `persists changes and clears a repeating period with backward compatible updates`() {
+        val user = signIn()
+        val created =
+            http.post(
+                "/ddays",
+                """{"name":"Sprint","date":"2026-12-31","startDate":"2026-12-30","repeat":"BIWEEKLY"}""",
+                user.access,
+            )
+        assertThat(created.status).isEqualTo(201)
+        val saved = mapper.readTree(created.body)
+        val id = saved.path("id").asString()
+        assertThat(saved.path("startDate").asString()).isEqualTo("2026-12-30")
+
+        val january = mapper.readTree(http.get("/schedules?year=2027&month=1", user.access).body)
+        val entries = january.path("ddays")
+        assertThat((0 until entries.size()).map { entries.get(it).path("date").asString() })
+            .containsExactly("2027-01-14", "2027-01-28")
+        val legacy = http.put("/ddays/$id", body("Sprint renamed", "2026-12-31"), user.access)
+        assertThat(mapper.readTree(legacy.body).path("repeat").asString()).isEqualTo("BIWEEKLY")
+        assertThat(mapper.readTree(legacy.body).path("startDate").asString()).isEqualTo("2026-12-30")
+
+        assertThat(http.put("/ddays/$id", body("Sprint", "2026-12-29"), user.access).status).isEqualTo(400)
+        val cleared =
+            http.put(
+                "/ddays/$id",
+                """{"name":"Sprint","date":"2026-12-31","clearStartDate":true,"repeat":"NONE"}""",
+                user.access,
+            )
+        assertThat(cleared.status).isEqualTo(200)
+        assertThat(mapper.readTree(cleared.body).has("startDate")).isFalse()
+        val updated = mapper.readTree(http.get("/schedules?year=2027&month=1", user.access).body)
+        assertThat(updated.path("ddays")).isEmpty()
+    }
+
+    @Test
+    fun `changes weekly monthly and yearly recurrence and disables future occurrences`() {
+        val user = signIn()
+
+        fun payload(repeat: String) = """{"name":"Habit","date":"2026-12-21","repeat":"$repeat"}"""
+
+        fun occurrenceDates(month: Int): List<String> {
+            val response = http.get("/schedules?year=2027&month=$month", user.access)
+            assertThat(response.status).isEqualTo(200)
+            val entries = mapper.readTree(response.body).path("ddays")
+            return (0 until entries.size()).map { entries.get(it).path("date").asString() }
+        }
+
+        val created = http.post("/ddays", payload("WEEKLY"), user.access)
+        assertThat(created.status).isEqualTo(201)
+        val item = mapper.readTree(created.body)
+        val id = item.path("id").asString()
+        assertThat(item.path("repeat").asString()).isEqualTo("WEEKLY")
+        assertThat(occurrenceDates(1)).containsExactly("2027-01-04", "2027-01-11", "2027-01-18", "2027-01-25")
+
+        val monthly = http.patch("/ddays/$id", payload("MONTHLY"), user.access)
+        assertThat(monthly.status).isEqualTo(200)
+        assertThat(mapper.readTree(monthly.body).path("repeat").asString()).isEqualTo("MONTHLY")
+        assertThat(occurrenceDates(1)).containsExactly("2027-01-21")
+
+        val yearly = http.put("/ddays/$id", payload("YEARLY"), user.access)
+        assertThat(yearly.status).isEqualTo(200)
+        assertThat(mapper.readTree(yearly.body).path("repeat").asString()).isEqualTo("YEARLY")
+        assertThat(occurrenceDates(1)).isEmpty()
+        assertThat(occurrenceDates(12)).containsExactly("2027-12-21")
+
+        val disabled = http.patch("/ddays/$id", payload("NONE"), user.access)
+        assertThat(disabled.status).isEqualTo(200)
+        assertThat(mapper.readTree(disabled.body).has("repeat")).isFalse()
+        assertThat(occurrenceDates(12)).isEmpty()
+    }
+
+    @Test
     fun `creates lists gets updates and deletes the callers ddays`() {
         val user = signIn()
         assertEmptyPage(http.get("/ddays", user.access).body)

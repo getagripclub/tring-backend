@@ -5,6 +5,7 @@ import club.getagrip.dday.time.utcInstant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
+import java.sql.Types
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -16,6 +17,8 @@ data class StoredDday(
     val date: LocalDate,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val startDate: LocalDate? = null,
+    val repeat: DdayRepeat = DdayRepeat.NONE,
 )
 
 @Repository
@@ -27,13 +30,15 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
-                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
+                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule)
+                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt, :startDate, :repeat)
                 """.trimIndent(),
             ).param("id", dday.id)
             .param("userId", dday.userId)
             .param("name", dday.name)
             .param("targetDate", dday.date)
+            .param("startDate", dday.startDate, Types.DATE)
+            .param("repeat", dday.repeat.name)
             .param("createdAt", instants.bind(dday.createdAt))
             .param("updatedAt", instants.bind(dday.updatedAt))
             .update()
@@ -46,7 +51,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at
+                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule
                 FROM dday
                 WHERE id = :id AND user_id = :userId
                 """.trimIndent(),
@@ -73,7 +78,7 @@ class DdayRepository(
         return jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at
+                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule
                 FROM dday
                 WHERE user_id = :userId
                 ORDER BY $orderBy
@@ -94,10 +99,11 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at
+                SELECT id, user_id, name, target_date, created_at, updated_at, start_date, repeat_rule
                 FROM dday
                 WHERE user_id = :userId
-                  AND target_date BETWEEN :from AND :to
+                  AND (target_date >= :from OR repeat_rule <> 'NONE')
+                  AND COALESCE(start_date, target_date) <= :to
                 ORDER BY target_date ASC, created_at ASC, id ASC
                 """.trimIndent(),
             ).param("userId", userId)
@@ -112,13 +118,15 @@ class DdayRepository(
                 .sql(
                     """
                     UPDATE dday
-                    SET name = :name, target_date = :targetDate, updated_at = :updatedAt
+                    SET name = :name, target_date = :targetDate, start_date = :startDate, repeat_rule = :repeat, updated_at = :updatedAt
                     WHERE id = :id AND user_id = :userId
                     """.trimIndent(),
                 ).param("id", dday.id)
                 .param("userId", dday.userId)
                 .param("name", dday.name)
                 .param("targetDate", dday.date)
+                .param("startDate", dday.startDate, Types.DATE)
+                .param("repeat", dday.repeat.name)
                 .param("updatedAt", instants.bind(dday.updatedAt))
                 .update()
         return rows == 1
@@ -149,5 +157,7 @@ class DdayRepository(
             date = getObject("target_date", LocalDate::class.java),
             createdAt = utcInstant("created_at"),
             updatedAt = utcInstant("updated_at"),
+            startDate = getObject("start_date", LocalDate::class.java),
+            repeat = DdayRepeat.valueOf(getString("repeat_rule")),
         )
 }
