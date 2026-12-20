@@ -35,7 +35,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Check refresh-token rotation model
+      - name: Check refresh-token and schedule models
         shell: bash
         run: |
           export TLC_JAR="$RUNNER_TEMP/tla2tools-v1.7.4.jar"
