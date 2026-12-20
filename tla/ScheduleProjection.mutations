@@ -1,0 +1,12 @@
+mutation leave a moved D-Day in its old month
+detects CalendarMatchesRows
+only two users and two D-Days
+- /\ calendar' = [calendar EXCEPT ![<<u, old>>] = @ \ {i},
++ /\ calendar' = [calendar EXCEPT ![<<u, old>>] = @,
+
+mutation let a foreign deletion change both read views
+detects DeniedPreservesViews
+only two users and two D-Days
+- /\ UNCHANGED <<rows, calendar>>
++ /\ rows' = [rows EXCEPT ![i] = Missing]
++ /\ calendar' = [k \in Keys |-> calendar[k] \ {i}]

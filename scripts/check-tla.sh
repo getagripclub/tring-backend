@@ -23,11 +23,14 @@ jar="$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")"
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-cp "$root/tla/RefreshRotation.tla" "$tmp/"
 cd "$tmp"
-read -r _ _ properties < <(grep '^check INVARIANTS ' "$root/tla/RefreshRotation.matrix")
-while IFS='|' read -r label constants; do
-    printf '%s\n' "$label"
-    printf 'SPECIFICATION Spec\nCONSTANTS %s\nINVARIANTS %s\n' "$constants" "$properties" > RefreshRotation.cfg
-    "${JAVA:-java}" -cp "$jar" tlc2.TLC -workers 1 -config RefreshRotation.cfg RefreshRotation.tla
-done < <(grep '^run ' "$root/tla/RefreshRotation.matrix")
+for model in RefreshRotation ScheduleProjection; do
+    cp "$root/tla/$model.tla" "$tmp/"
+    matrix="$root/tla/$model.matrix"
+    read -r _ _ properties < <(grep '^check INVARIANTS ' "$matrix")
+    while IFS='|' read -r label constants; do
+        printf '%s: %s\n' "$model" "$label"
+        printf 'SPECIFICATION Spec\nCONSTANTS %s\nINVARIANTS %s\n' "$constants" "$properties" > "$model.cfg"
+        "${JAVA:-java}" -cp "$jar" tlc2.TLC -workers 1 -config "$model.cfg" "$model.tla"
+    done < <(grep '^run ' "$matrix")
+done

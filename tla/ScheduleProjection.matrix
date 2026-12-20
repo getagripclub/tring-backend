@@ -1,0 +1,4 @@
+spec ScheduleProjection.tla
+check INVARIANTS CalendarMatchesRows DeniedPreservesViews
+run two users and one D-Day | Users={u1,u2} Ids={i1} February=feb March=mar Missing=missing
+run two users and two D-Days | Users={u1,u2} Ids={i1,i2} February=feb March=mar Missing=missing
