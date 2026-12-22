@@ -1,5 +1,7 @@
 package club.getagrip.dday.holiday
 
+import club.getagrip.dday.alert.DiscordErrorAlerts
+import club.getagrip.dday.alert.ErrorAlertKind
 import org.slf4j.LoggerFactory
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
@@ -9,6 +11,7 @@ import org.springframework.stereotype.Component
 @Component
 class HolidaySyncScheduler(
     private val syncService: HolidaySyncService,
+    private val alerts: DiscordErrorAlerts,
     private val properties: HolidayProperties,
 ) {
     @Scheduled(cron = "\${dday.holidays.sync-cron:0 0 0 * * *}", zone = "Asia/Seoul")
@@ -18,9 +21,12 @@ class HolidaySyncScheduler(
             return
         }
         try {
-            syncService.syncUpcomingYears()
+            if (syncService.syncUpcomingYears().any { it.status == HolidaySyncStatus.FAILED }) {
+                alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
+            }
         } catch (ex: Exception) {
             log.error("Korean holiday sync failed", ex)
+            alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
         }
     }
 
