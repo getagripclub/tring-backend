@@ -23,15 +23,19 @@ class DdayService(
     fun create(request: DdayWriteRequest): DdayResponse {
         val userId = currentUserId()
         val now = currentTime()
+        val date = requireDate(request.date)
         val dday =
             StoredDday(
                 id = UUID.randomUUID(),
                 userId = userId,
                 name = requireName(request.name),
-                date = requireDate(request.date),
+                date = date,
+                startDate = requireStartDate(request, date),
+                repeat = request.repeat ?: DdayRepeat.NONE,
                 createdAt = now,
                 updatedAt = now,
             )
+        validateRecurringRange(dday)
         ddays.insert(dday)
         return dday.toApiResponse(calendar)
     }
@@ -65,7 +69,12 @@ class DdayService(
         userId: UUID,
         start: LocalDate,
         end: LocalDate,
-    ): List<DdayResponse> = ddays.listOwnedBetween(userId, start, end).map { it.toApiResponse(calendar) }
+    ): List<DdayResponse> =
+        ddays
+            .listOwnedBetween(userId, start, end)
+            .flatMap { it.occurrences(start, end) }
+            .sortedWith(compareBy(StoredDday::date, StoredDday::createdAt, StoredDday::id))
+            .map { it.toApiResponse(calendar) }
 
     @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse = (ddays.findOwned(id, currentUserId()) ?: throw notFound()).toApiResponse(calendar)
@@ -77,12 +86,16 @@ class DdayService(
     ): DdayResponse {
         val userId = currentUserId()
         val existing = ddays.findOwned(id, userId) ?: throw notFound()
+        val date = requireDate(request.date)
         val updated =
             existing.copy(
                 name = requireName(request.name),
-                date = requireDate(request.date),
+                date = date,
+                startDate = requireStartDate(request, date, existing.startDate),
+                repeat = request.repeat ?: existing.repeat,
                 updatedAt = currentTime(),
             )
+        validateRecurringRange(updated)
         if (!ddays.update(updated)) {
             throw notFound()
         }
@@ -109,6 +122,27 @@ class DdayService(
     }
 
     private fun requireDate(date: LocalDate?): LocalDate = date ?: throw AuthRejectedException(HttpStatus.BAD_REQUEST, "date is required")
+
+    private fun requireStartDate(
+        request: DdayWriteRequest,
+        date: LocalDate,
+        previous: LocalDate? = null,
+    ): LocalDate? {
+        if (request.clearStartDate && request.startDate != null) {
+            throw AuthRejectedException(HttpStatus.BAD_REQUEST, "startDate conflicts with clearStartDate")
+        }
+        val start = if (request.clearStartDate) null else request.startDate ?: previous
+        if (start != null && start.isAfter(date)) {
+            throw AuthRejectedException(HttpStatus.BAD_REQUEST, "startDate must not be after date")
+        }
+        return start
+    }
+
+    private fun validateRecurringRange(dday: StoredDday) {
+        if (dday.repeat != DdayRepeat.NONE && dday.durationDays() > 365) {
+            throw AuthRejectedException(HttpStatus.BAD_REQUEST, "repeating date ranges may be at most 366 days")
+        }
+    }
 
     private fun notFound(): AuthRejectedException = AuthRejectedException(HttpStatus.NOT_FOUND, NOT_FOUND)
 
