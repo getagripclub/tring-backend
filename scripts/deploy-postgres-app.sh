@@ -94,7 +94,7 @@ git -C "$scratch/repo" merge-base --is-ancestor "$requested" refs/remotes/origin
 git -C "$scratch/repo" merge-base --is-ancestor "$current" "$requested" ||
     die 'Only forward releases are accepted.'
 # This app-only path is deliberately conservative about schema and migration behavior.
-git -C "$scratch/repo" diff --quiet "$current" "$requested" --     src/main/resources src/main/kotlin/club/getagrip/dday/time build.gradle.kts settings.gradle.kts gradle Dockerfile ||
+git -C "$scratch/repo" diff --quiet "$current" "$requested" --     src/main/resources src/main/kotlin/club/getagrip/dday/time src/main/kotlin/club/getagrip/tring/time build.gradle.kts settings.gradle.kts gradle Dockerfile ||
     die 'Schema, migration, runtime configuration, or build inputs changed; use a separate reviewed deployment.'
 mkdir "$scratch/src"
 git -C "$scratch/repo" archive "$requested" | tar -xf - -C "$scratch/src"

@@ -1,1 +1,1 @@
-rootProject.name = "dday"
+rootProject.name = "tring"

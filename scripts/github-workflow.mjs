@@ -142,19 +142,22 @@ export async function triage(request, event) {
   }
 }
 
-export async function verify(request, event, env) {
+export async function verify(request, event, env, { publishStatus = true } = {}) {
+  if (!publishStatus && (!event.pull_request || !Number.isSafeInteger(event.number) || event.number <= 0)) {
+    throw new Error('Read-only validation requires a pull request event.');
+  }
   const prs = event.pull_request ? [event.number] :
     (await all(request, '/pulls?state=open&base=main')).filter((pr) =>
       !event.issue || issueNumber(pr.body) === event.issue.number).map(({ number }) => number);
   let failed = false;
   for (const number of prs) {
     const pr = await request(`/pulls/${number}`);
-    if (pr.state !== 'open' || pr.base.ref !== 'main') continue;
+    if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) continue;
     const postStatus = (state, description) => request(`/statuses/${pr.head.sha}`, 'POST', {
       state, context: statusContext, description: [...description].slice(0, 130).join(''),
       target_url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     });
-    await postStatus('pending', 'Checking issue, checkpoints and verification evidence.');
+    if (publishStatus) await postStatus('pending', 'Checking issue, checkpoints and verification evidence.');
     let issue;
     const linked = issueNumber(pr.body);
     if (linked) {
@@ -162,7 +165,7 @@ export async function verify(request, event, env) {
       catch (error) { if (error.status !== 404) throw error; }
     }
     const error = validate(pr, issue);
-    await postStatus(error ? 'failure' : 'success', error ?? 'PR policy passed.');
+    if (publishStatus) await postStatus(error ? 'failure' : 'success', error ?? 'PR policy passed.');
     if (error) {
       console.error(`PR #${number}: ${error}`);
       failed = true;
@@ -176,8 +179,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const event = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
   const request = client(env);
   if (process.argv[2] === 'triage') await triage(request, event);
-  else if (process.argv[2] === 'verify') {
-    if (!(await verify(request, event, env))) process.exitCode = 1;
+  else if (process.argv[2] === 'verify' || process.argv[2] === 'verify-readonly') {
+    const publishStatus = process.argv[2] === 'verify';
+    if (!(await verify(request, event, env, { publishStatus }))) process.exitCode = 1;
   }
-  else throw new Error('Expected triage or verify mode');
+  else throw new Error('Expected triage, verify or verify-readonly mode');
 }
