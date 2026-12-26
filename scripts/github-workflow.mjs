@@ -34,6 +34,10 @@ function checklist(body) {
 
 export function validate(pr, issue) {
   if (pr.draft) return 'Draft PR: ready 상태로 바꾼 후 검증하세요.';
+  // GitHub API identity, not a user-supplied label, title, or branch name alone.
+  // The exception is only for the bot's template; the required build is unchanged.
+  if (pr.user?.id === 49699333 && pr.user.login === 'dependabot[bot]' && pr.user.type === 'Bot' &&
+      pr.head.repo?.full_name === pr.base.repo.full_name && pr.head.ref.startsWith('dependabot/')) return null;
   if (pr.head.repo?.full_name === pr.base.repo.full_name &&
       pr.head.ref.startsWith('hotfix/') && pr.labels.some(({ name }) => name === 'hotfix')) {
     return section(pr.body ?? '', '긴급 수정 사유') ? null : '긴급 수정 사유와 검증 결과를 남기세요.';

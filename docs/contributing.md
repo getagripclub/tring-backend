@@ -15,3 +15,12 @@
 4. 비공개 조직 저장소에 규칙을 적용할 수 없는 플랜이라면 워크플로 결과는 보이지만 빨간 검사에서 **Merge** 버튼이 잠기지는 않습니다. 그동안은 `build`가 초록일 때만 수동으로 병합합니다.
 
 일반 PR 검사는 `pull_request` 이벤트의 읽기 전용 토큰으로 API 데이터를 조회하고 네이티브 작업 성공·실패로 결과를 전달합니다. 공개 저장소에서 기본 차단되는 `pull_request_target`을 사용하지 않습니다. PR 코드를 실행하는 읽기 전용 작업은 병합 권한을 가진 리뷰어의 확인을 대체하지 않습니다. 이슈 변경 및 main 수동 재검사는 별도의 쓰기 권한으로 실제 PR head에 상태를 기록하고 반드시 신뢰된 main 코드만 실행합니다. 작업에서 PR 코드나 PR 아티팩트를 실행하지 않습니다.
+
+
+## Dependabot 업데이트
+
+백엔드 Dependabot 취약점 알림 및 보안 업데이트를 활성화합니다. `.github/dependabot.yml`은 Gradle, GitHub Actions, Dockerfile 및 Compose의 일반 업데이트를 월요일 09:00 KST에 확인합니다. Gradle과 Actions의 minor/patch는 묶고 Java 기반 이미지는 함께 검토합니다. 자동 병합은 설정하지 않습니다. 특히 PostgreSQL·Java 주요 버전 변경은 별도 호환성 및 이관 검토가 필요합니다.
+
+GitHub API가 제공하는 공식 Dependabot 계정(ID 49699333, 로그인 dependabot[bot], Bot 타입)이 동일 저장소의 dependabot 브랜치에 생성한 PR만 사람용 이슈·체크포인트 양식을 면제합니다. 모든 Dependabot PR은 일반 PR과 동일한 필수 build 및 리뷰·병합 규칙을 따릅니다.
+
+Gradle의 전이 의존성은 정적 매니페스트 분석만으로 모두 확인하기 어려워, main에서 빌드 의존성 파일이 변경될 때 또는 main 수동 실행 시 별도의 dependency submission 작업을 실행합니다. 이 작업만 필요한 contents: write 권한을 사용하며 PR 이벤트에서는 실행하지 않습니다. 배포용 키나 운영 DB 자격증명을 제공하지 않습니다.
