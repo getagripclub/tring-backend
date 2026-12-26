@@ -3,9 +3,11 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Override any inherited application credentials and port; this stack is disposable.
-export TRING_DB_PASSWORD JWT_SECRET
+export TRING_DB_PASSWORD JWT_SECRET TRING_DDAY_KEYRING TRING_DDAY_BACKFILL_ENABLED
 TRING_DB_PASSWORD="$(openssl rand -hex 32)"
 JWT_SECRET="$(openssl rand -hex 32)"
+TRING_DDAY_KEYRING="1:$(openssl rand -hex 32)"
+TRING_DDAY_BACKFILL_ENABLED=false
 export TRING_HTTP_PORT=0 DATA_GO_KR_SERVICE_KEY='' ADMIN_API_TOKEN=''
 export OAUTH_GOOGLE_CLIENT_IDS='' OAUTH_APPLE_CLIENT_IDS='' OAUTH_KAKAO_CLIENT_IDS='' OAUTH_NAVER_CLIENT_IDS=''
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/tring-smoke.XXXXXXXX")"

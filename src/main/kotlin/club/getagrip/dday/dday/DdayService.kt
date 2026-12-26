@@ -2,6 +2,8 @@ package club.getagrip.dday.dday
 
 import club.getagrip.dday.auth.AuthRejectedException
 import club.getagrip.dday.auth.AuthService
+import club.getagrip.dday.crypto.DdayCryptoException
+import club.getagrip.dday.crypto.DdayNameCrypto
 import club.getagrip.dday.time.StorageClock
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.HttpStatus
@@ -18,22 +20,26 @@ class DdayService(
     private val authService: AuthService,
     @Qualifier("holidayClock") private val calendar: Clock,
     private val clock: StorageClock,
+    private val crypto: DdayNameCrypto,
 ) {
     @Transactional
     fun create(request: DdayWriteRequest): DdayResponse {
         val userId = currentUserId()
         val now = currentTime()
+        val id = UUID.randomUUID()
+        val name = requireName(request.name)
         val dday =
             StoredDday(
-                id = UUID.randomUUID(),
+                id = id,
                 userId = userId,
-                name = requireName(request.name),
+                name = crypto.encrypt(userId, id, name),
+                nameFormat = DdayNameCrypto.ENCRYPTED,
                 date = requireDate(request.date),
                 createdAt = now,
                 updatedAt = now,
             )
         ddays.insert(dday)
-        return dday.toApiResponse(calendar)
+        return dday.toApiResponse(calendar, name)
     }
 
     @Transactional(readOnly = true)
@@ -46,12 +52,23 @@ class DdayService(
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
         val userId = currentUserId()
-        val total = ddays.countOwned(userId)
         val offset = index.toLong() * pageSize.toLong()
-        val rows = ddays.listOwned(userId, orders, pageSize, offset)
+        val (total, content) =
+            if (orders.any { it.field == DdaySortField.NAME }) {
+                // Sort the complete bounded owned set BEFORE pagination. Never sort ciphertext.
+                val candidates = ddays.listOwned(userId, emptyList(), NAME_SORT_MAX + 1, 0)
+                if (candidates.size > NAME_SORT_MAX) {
+                    throw AuthRejectedException(HttpStatus.UNPROCESSABLE_CONTENT, "Too many D-Days for name sorting; use date sorting")
+                }
+                val sorted = candidates.map(::toResponse).sortedWith(ddayResponseComparator(orders))
+                val from = offset.coerceAtMost(sorted.size.toLong()).toInt()
+                candidates.size.toLong() to sorted.subList(from, minOf(from + pageSize, sorted.size))
+            } else {
+                ddays.countOwned(userId) to ddays.listOwned(userId, orders, pageSize, offset).map(::toResponse)
+            }
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(
-            content = rows.map { it.toApiResponse(calendar) },
+            content = content,
             page = index,
             size = pageSize,
             totalElements = total,
@@ -65,10 +82,10 @@ class DdayService(
         userId: UUID,
         start: LocalDate,
         end: LocalDate,
-    ): List<DdayResponse> = ddays.listOwnedBetween(userId, start, end).map { it.toApiResponse(calendar) }
+    ): List<DdayResponse> = ddays.listOwnedBetween(userId, start, end).map(::toResponse)
 
     @Transactional(readOnly = true)
-    fun get(id: UUID): DdayResponse = (ddays.findOwned(id, currentUserId()) ?: throw notFound()).toApiResponse(calendar)
+    fun get(id: UUID): DdayResponse = toResponse(ddays.findOwned(id, currentUserId()) ?: throw notFound())
 
     @Transactional
     fun update(
@@ -77,16 +94,18 @@ class DdayService(
     ): DdayResponse {
         val userId = currentUserId()
         val existing = ddays.findOwned(id, userId) ?: throw notFound()
+        val name = requireName(request.name)
         val updated =
             existing.copy(
-                name = requireName(request.name),
+                name = crypto.encrypt(userId, id, name),
+                nameFormat = DdayNameCrypto.ENCRYPTED,
                 date = requireDate(request.date),
                 updatedAt = currentTime(),
             )
         if (!ddays.update(updated)) {
             throw notFound()
         }
-        return updated.toApiResponse(calendar)
+        return updated.toApiResponse(calendar, name)
     }
 
     @Transactional
@@ -94,6 +113,16 @@ class DdayService(
         if (!ddays.deleteOwned(id, currentUserId())) {
             throw notFound()
         }
+    }
+
+    private fun toResponse(dday: StoredDday): DdayResponse {
+        val name =
+            when (dday.nameFormat) {
+                DdayNameCrypto.LEGACY -> dday.name
+                DdayNameCrypto.ENCRYPTED -> crypto.decrypt(dday.userId, dday.id, dday.name)
+                else -> throw DdayCryptoException()
+            }
+        return dday.toApiResponse(calendar, name)
     }
 
     private fun currentUserId(): UUID = authService.currentUser().id
@@ -113,6 +142,7 @@ class DdayService(
     private fun notFound(): AuthRejectedException = AuthRejectedException(HttpStatus.NOT_FOUND, NOT_FOUND)
 
     private companion object {
+        const val NAME_SORT_MAX = 10_000
         const val NOT_FOUND = "D-Day was not found"
     }
 }

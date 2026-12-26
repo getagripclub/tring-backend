@@ -46,6 +46,59 @@ class PostgresMigrationTest {
         }
     }
 
+    @Test
+    fun `V8 preserves real legacy D-Day rows from V7 and labels their format`() {
+        val schema = TestPostgres.schema()
+        flyway(schema, "7").migrate()
+        DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+            connection.schema = schema
+            connection.createStatement().use { statement ->
+                statement.executeUpdate(
+                    """
+                    INSERT INTO app_user (id,email,nickname,created_at)
+                    VALUES ('00000000-0000-0000-0000-000000000001',null,null,TIMESTAMPTZ '2026-01-01 00:00:00+00')
+                    """.trimIndent(),
+                )
+                statement.executeUpdate(
+                    """
+                    INSERT INTO dday (id,user_id,name,target_date,created_at,updated_at)
+                    VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',
+                    '기존 일정',DATE '2028-02-29',TIMESTAMPTZ '2026-01-01 00:00:00+00',TIMESTAMPTZ '2026-01-02 00:00:00+00')
+                    """.trimIndent(),
+                )
+            }
+        }
+        flyway(schema).apply {
+            migrate()
+            validate()
+        }
+        DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+            connection.schema = schema
+            connection.createStatement().use { statement ->
+                statement
+                    .executeQuery(
+                        """
+                        SELECT name, name_format, target_date, created_at, updated_at FROM dday
+                        """.trimIndent(),
+                    ).use { rows ->
+                        assertThat(rows.next()).isTrue()
+                        assertThat(rows.getString("name")).isEqualTo("기존 일정")
+                        assertThat(rows.getInt("name_format")).isZero()
+                        assertThat(
+                            rows.getObject("target_date", java.time.LocalDate::class.java),
+                        ).isEqualTo(java.time.LocalDate.of(2028, 2, 29))
+                        assertThat(
+                            rows.getObject("created_at", java.time.OffsetDateTime::class.java).toInstant().toString(),
+                        ).isEqualTo("2026-01-01T00:00:00Z")
+                        assertThat(
+                            rows.getObject("updated_at", java.time.OffsetDateTime::class.java).toInstant().toString(),
+                        ).isEqualTo("2026-01-02T00:00:00Z")
+                        assertThat(rows.next()).isFalse()
+                    }
+            }
+        }
+    }
+
     private fun flyway(
         schema: String,
         target: String? = null,

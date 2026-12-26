@@ -20,7 +20,9 @@ data class DdayWriteRequest(
     val name: String? = null,
     @field:NotNull(message = "is required")
     val date: LocalDate? = null,
-)
+) {
+    override fun toString(): String = "DdayWriteRequest([redacted])"
+}
 
 data class DdayResponse(
     val id: UUID,
@@ -36,13 +38,18 @@ data class DdayResponse(
     val days: Long,
     val createdAt: Instant,
     val updatedAt: Instant,
-)
+) {
+    override fun toString(): String = "DdayResponse([redacted])"
+}
 
-internal fun StoredDday.toApiResponse(calendar: Clock): DdayResponse {
+internal fun StoredDday.toApiResponse(
+    calendar: Clock,
+    plaintextName: String,
+): DdayResponse {
     val today = LocalDate.now(calendar)
     return DdayResponse(
         id = id,
-        name = name,
+        name = plaintextName,
         date = date,
         days = ChronoUnit.DAYS.between(today, date),
         createdAt = createdAt,
@@ -85,6 +92,7 @@ internal fun ddayNameError(raw: String?): String? {
     return when {
         trimmed.isEmpty() -> "is required"
         trimmed.length > DDAY_NAME_MAX -> "must be at most $DDAY_NAME_MAX characters"
+        '\u0000' in trimmed || !Charsets.UTF_8.newEncoder().canEncode(trimmed) -> "is invalid"
         else -> null
     }
 }

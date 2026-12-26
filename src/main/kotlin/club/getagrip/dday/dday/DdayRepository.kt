@@ -13,10 +13,13 @@ data class StoredDday(
     val id: UUID,
     val userId: UUID,
     val name: String,
+    val nameFormat: Int,
     val date: LocalDate,
     val createdAt: Instant,
     val updatedAt: Instant,
-)
+) {
+    override fun toString(): String = "StoredDday([redacted])"
+}
 
 @Repository
 class DdayRepository(
@@ -27,12 +30,13 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at)
-                VALUES (:id, :userId, :name, :targetDate, :createdAt, :updatedAt)
+                INSERT INTO dday (id, user_id, name, name_format, target_date, created_at, updated_at)
+                VALUES (:id, :userId, :name, :nameFormat, :targetDate, :createdAt, :updatedAt)
                 """.trimIndent(),
             ).param("id", dday.id)
             .param("userId", dday.userId)
             .param("name", dday.name)
+            .param("nameFormat", dday.nameFormat)
             .param("targetDate", dday.date)
             .param("createdAt", instants.bind(dday.createdAt))
             .param("updatedAt", instants.bind(dday.updatedAt))
@@ -46,7 +50,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
                 FROM dday
                 WHERE id = :id AND user_id = :userId
                 """.trimIndent(),
@@ -73,7 +77,7 @@ class DdayRepository(
         return jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
                 FROM dday
                 WHERE user_id = :userId
                 ORDER BY $orderBy
@@ -94,7 +98,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
                 FROM dday
                 WHERE user_id = :userId
                   AND target_date BETWEEN :from AND :to
@@ -112,12 +116,13 @@ class DdayRepository(
                 .sql(
                     """
                     UPDATE dday
-                    SET name = :name, target_date = :targetDate, updated_at = :updatedAt
+                    SET name = :name, name_format = :nameFormat, target_date = :targetDate, updated_at = :updatedAt
                     WHERE id = :id AND user_id = :userId
                     """.trimIndent(),
                 ).param("id", dday.id)
                 .param("userId", dday.userId)
                 .param("name", dday.name)
+                .param("nameFormat", dday.nameFormat)
                 .param("targetDate", dday.date)
                 .param("updatedAt", instants.bind(dday.updatedAt))
                 .update()
@@ -141,11 +146,34 @@ class DdayRepository(
         return rows == 1
     }
 
+    internal fun lockLegacyNames(limit: Int): List<StoredDday> =
+        jdbc
+            .sql(
+                """
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
+                FROM dday WHERE name_format = 0
+                ORDER BY id LIMIT :limit FOR UPDATE SKIP LOCKED
+                """.trimIndent(),
+            ).param("limit", limit)
+            .query { rs, _ -> rs.toDday() }
+            .list()
+
+    internal fun replaceLegacyName(
+        id: UUID,
+        ciphertext: String,
+    ): Boolean =
+        jdbc
+            .sql("UPDATE dday SET name = :ciphertext, name_format = 1 WHERE id = :id AND name_format = 0")
+            .param("ciphertext", ciphertext)
+            .param("id", id)
+            .update() == 1
+
     private fun ResultSet.toDday(): StoredDday =
         StoredDday(
             id = getObject("id", UUID::class.java),
             userId = getObject("user_id", UUID::class.java),
             name = getString("name"),
+            nameFormat = getInt("name_format"),
             date = getObject("target_date", LocalDate::class.java),
             createdAt = utcInstant("created_at"),
             updatedAt = utcInstant("updated_at"),

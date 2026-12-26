@@ -24,6 +24,7 @@ enum class ErrorAlertKind(
 ) {
     HTTP_5XX("서버 API에서 5xx 응답이 발생했어요."),
     HOLIDAY_SYNC("정기 공휴일 동기화가 실패했어요."),
+    DDAY_NAME_BACKFILL("일정 제목 암호화 이관에 실패했어요."),
 }
 
 @Configuration(proxyBeanMethods = false)
