@@ -72,6 +72,9 @@ jobs:
         env:
           TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
         run: ./gradlew build --no-daemon
+      - name: Rehearse DB role transfer with the packaged app
+        timeout-minutes: 5
+        run: ./scripts/test-db-role-transition.sh
       - name: Smoke test the Docker Compose stack
         timeout-minutes: 12
         run: ./scripts/smoke-compose.sh

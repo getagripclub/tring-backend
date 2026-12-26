@@ -23,14 +23,14 @@ Docker with Compose to run the stack. Use JDK 25 for host-side development and t
 
 ```bash
 cp .env.example .env
-# Set TRING_DB_PASSWORD, JWT_SECRET and TRING_DDAY_KEYRING to independently generated values in .env.
+# Set the three independent DB passwords, JWT_SECRET and TRING_DDAY_KEYRING in .env.
 docker compose up --build -d
 curl -f http://localhost:8080/actuator/health
 ```
 
-The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md) and [D-Day title encryption rollout](docs/dday-name-encryption.md).
+PostgreSQL starts first; a one-shot role provisioning job and a separate Flyway migration job must succeed before the app starts. The app uses only the restricted runtime role and validates the applied migration history. See [database role separation](docs/database-role-separation.md). PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md) and [D-Day title encryption rollout](docs/dday-name-encryption.md).
 
-For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, and `TRING_DDAY_KEYRING` for a reachable PostgreSQL server, then use `./gradlew bootRun`.
+For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, and `TRING_DDAY_KEYRING` for a reachable PostgreSQL server, then use `./gradlew bootRun` after provisioning and running the separate migration job (the packaged JAR supports `--migrate-db`).
 
 ## Migrations and tests
 
