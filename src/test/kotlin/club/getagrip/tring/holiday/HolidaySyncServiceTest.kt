@@ -157,6 +157,26 @@ class HolidaySyncServiceTest {
     }
 
     @Test
+    fun `duplicate rows in one page or missing metadata preserve the stored year`() {
+        val first = item(2026, 1, 1, "신정")
+        val invalid =
+            listOf(
+                page(listOf(first, first), totalCount = 2),
+                page(listOf(first), totalCount = 1).replace(",\"totalCount\":1", ""),
+                page(listOf(first), totalCount = 1).replace("\"totalCount\":1", "\"totalCount\":1.9"),
+                page(listOf(first), totalCount = 1).replace("\"totalCount\":1", "\"totalCount\":2147483648"),
+                page(listOf(first), totalCount = 1).replace(",\"pageNo\":1", ""),
+            )
+        for (response in invalid) {
+            val api = FakeKasiApi { _, _, _, _ -> response }
+            val repository = RecordingHolidayRepository()
+            val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
+            assertThat(result.status).isEqualTo(HolidaySyncStatus.FAILED)
+            assertThat(repository.replaced).isNull()
+        }
+    }
+
+    @Test
     fun `parameter error falls back to each month`() {
         val api =
             FakeKasiApi { operation, year, month, _ ->

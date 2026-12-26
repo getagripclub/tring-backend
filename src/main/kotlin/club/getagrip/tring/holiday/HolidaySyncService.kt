@@ -93,11 +93,10 @@ class HolidaySyncService(
             val total = expectedTotal ?: parsed.totalCount.also { expectedTotal = it }
             // Never replace the stored year with a partial or inconsistent upstream snapshot.
             if (parsed.pageNo != page || total < 0 || parsed.totalCount != total ||
-                parsed.items.any { it.locdate / 10000 != year || (month != null && it.locdate / 100 % 100 != month) || it in seen }
+                parsed.items.any { it.locdate / 10000 != year || (month != null && it.locdate / 100 % 100 != month) || !seen.add(it) }
             ) {
                 throw KasiApiException("KASI ${operation.path} response for $year had inconsistent pagination")
             }
-            seen += parsed.items
             items += parsed.items.map { it.copy(source = operation.source) }
             if (items.size == total) return items
             if (items.size > total || parsed.items.isEmpty()) {

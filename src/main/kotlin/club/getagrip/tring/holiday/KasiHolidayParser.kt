@@ -54,19 +54,14 @@ class KasiHolidayParser(
         }
         val bodyNode = root.path("response").path("body")
         val items = parseItems(bodyNode.path("items"))
-        val totalNode = bodyNode.path("totalCount")
-        val totalCount =
-            if (totalNode.isMissingNode || totalNode.isNull) {
-                items.size
-            } else {
-                totalNode.asInt(items.size)
-            }
-        return KasiHolidayPage(
-            items = items,
-            pageNo = bodyNode.path("pageNo").asInt(1),
-            numOfRows = bodyNode.path("numOfRows").asInt(0),
-            totalCount = totalCount,
-        )
+        // A successful response without complete pagination metadata is not a trustworthy snapshot.
+        val totalCount = intField(bodyNode, "totalCount")
+        val pageNo = intField(bodyNode, "pageNo")
+        val numOfRows = intField(bodyNode, "numOfRows")
+        if (pageNo < 1 || totalCount < 0 || numOfRows < items.size || totalCount < items.size) {
+            throw KasiApiException("KASI response has invalid pagination metadata")
+        }
+        return KasiHolidayPage(items, pageNo, numOfRows, totalCount)
     }
 
     private fun parseItems(items: JsonNode): List<KoreanHoliday> {
@@ -160,10 +155,7 @@ class KasiHolidayParser(
         field: String,
     ): Int {
         val value = node.path(field)
-        if (value.isNumber) {
-            return value.asInt()
-        }
-        if (value.isString) {
+        if ((value.isNumber && !value.isFloatingPointNumber) || value.isString) {
             return value.asString().trim().toIntOrNull()
                 ?: throw KasiApiException("KASI item field $field is not a number")
         }
