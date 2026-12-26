@@ -1,5 +1,6 @@
 package club.getagrip.dday.migration
 
+import club.getagrip.dday.crypto.DdayNameCrypto
 import club.getagrip.dday.time.UtcTimestampMigration
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.catchThrowableOfType
@@ -15,6 +16,7 @@ import java.sql.SQLException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Deliberately fixture-only. Never accepts a production URL, H2 path, or dump. */
@@ -48,7 +50,7 @@ class SyntheticDatabaseTransferTest {
         destination.migrate()
         destination.validate()
         assertThat(destination.info().applied().map { it.version.version })
-            .containsExactly("1", "2", "3", "4", "5", "6", "7")
+            .containsExactly("1", "2", "3", "4", "5", "6", "7", "8")
 
         val expected =
             DriverManager.getConnection(h2, "sa", "").use { source ->
@@ -68,6 +70,21 @@ class SyntheticDatabaseTransferTest {
             assertThat(snapshot(it)).isEqualTo(expected)
         }
 
+        // Simulate the new encrypted writer before backup: the secret is not part of the database.
+        val keyring = "1:" + "ef".repeat(32)
+        val owner = UUID.fromString(userA)
+        val record = UUID.fromString(id(5))
+        val ciphertext = DdayNameCrypto.fromKeyring(keyring).encrypt(owner, record, "기념일")
+        val encryptedSnapshot =
+            DriverManager.getConnection(target, "tring", password).use { connection ->
+                connection.prepareStatement("UPDATE dday SET name=?, name_format=1 WHERE id=?").use { statement ->
+                    statement.setString(1, ciphertext)
+                    statement.setObject(2, record)
+                    assertThat(statement.executeUpdate()).isEqualTo(1)
+                }
+                snapshot(connection)
+            }
+
         docker(container, "exec", container, "pg_dump", "-U", "tring", "-Fc", "-f", "/tmp/rehearsal.dump", "tring_rehearsal")
         docker(container, "exec", container, "createdb", "-U", "tring", "tring_restored")
         docker(
@@ -84,7 +101,16 @@ class SyntheticDatabaseTransferTest {
         )
         flyway(restored, "tring", password).validate()
         DriverManager.getConnection(restored, "tring", password).use {
-            assertThat(snapshot(it)).isEqualTo(expected)
+            assertThat(snapshot(it)).isEqualTo(encryptedSnapshot)
+            it.prepareStatement("SELECT name,name_format FROM dday WHERE id=?").use { statement ->
+                statement.setObject(1, record)
+                statement.executeQuery().use { row ->
+                    assertThat(row.next()).isTrue()
+                    assertThat(row.getInt("name_format")).isEqualTo(1)
+                    assertThat(row.getString("name")).isEqualTo(ciphertext)
+                    assertThat(DdayNameCrypto.fromKeyring(keyring).decrypt(owner, record, row.getString("name"))).isEqualTo("기념일")
+                }
+            }
             verifyConstraints(it)
         }
     }

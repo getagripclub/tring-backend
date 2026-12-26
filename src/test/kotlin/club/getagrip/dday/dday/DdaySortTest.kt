@@ -14,12 +14,13 @@ class DdaySortTest {
             ddayOrderBy(
                 listOf(
                     DdayOrder(DdaySortField.DATE, SortDirection.DESC),
-                    DdayOrder(DdaySortField.NAME, SortDirection.ASC),
                     DdayOrder(DdaySortField.CREATED_AT, SortDirection.DESC),
                     DdayOrder(DdaySortField.UPDATED_AT, SortDirection.ASC),
                 ),
             ),
-        ).isEqualTo("target_date DESC, name ASC, created_at DESC, updated_at ASC, id ASC")
+        ).isEqualTo("target_date DESC, created_at DESC, updated_at ASC, id ASC")
+        assertThatThrownBy { ddayOrderBy(listOf(DdayOrder(DdaySortField.NAME, SortDirection.ASC))) }
+            .isInstanceOf(IllegalStateException::class.java)
         assertThat(requirePageSize(DDAY_PAGE_SIZE_DEFAULT)).isEqualTo(20)
         assertThat(requirePageSize(DDAY_PAGE_SIZE_MAX)).isEqualTo(100)
         assertThat(requirePageSize(101)).isEqualTo(100)

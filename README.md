@@ -23,18 +23,18 @@ Docker with Compose to run the stack. Use JDK 25 for host-side development and t
 
 ```bash
 cp .env.example .env
-# Set TRING_DB_PASSWORD and JWT_SECRET to different generated values in .env.
+# Set TRING_DB_PASSWORD, JWT_SECRET and TRING_DDAY_KEYRING to independently generated values in .env.
 docker compose up --build -d
 curl -f http://localhost:8080/actuator/health
 ```
 
-The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md).
+The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md) and [D-Day title encryption rollout](docs/dday-name-encryption.md).
 
-For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, and `TRING_DB_PASSWORD` for a reachable PostgreSQL server, then use `./gradlew bootRun`.
+For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, and `TRING_DDAY_KEYRING` for a reachable PostgreSQL server, then use `./gradlew bootRun`.
 
 ## Migrations and tests
 
-- Add schema changes in `src/main/resources/db/migration/V8__description.sql` (or the next unused version). Never edit an applied migration. V6 remains in Kotlin so its previously applied checksum does not change.
+- Add schema changes in `src/main/resources/db/migration/V9__description.sql` (or the next unused version). Never edit an applied migration. V6 remains in Kotlin so its previously applied checksum does not change.
 - Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that both apply the same versions and the seeded row survives. PRs have no production database credentials.
 - The same required build starts the actual Docker Compose image on an isolated stack and verifies Flyway, /actuator/health, and /ping. Run `./scripts/smoke-compose.sh` to repeat locally.
 - The required build also exercises the app deployment guardrails without connecting to production. See the [production deployment guide](docs/production-deploy.md).
@@ -172,7 +172,7 @@ Response:
 
 `name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. `days` is computed when the response is built and is not stored. The sample `days` of 25 is today 2026-11-30 in Asia/Seoul and a date of 2026-12-25. `createdAt` and `updatedAt` are UTC instants rendered at `+09:00`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
 
-`GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
+`GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. Name sorting is performed on the authorized, decrypted set before slicing, using Unicode code-point order; for more than 10,000 owned records it returns 422 (date sorting remains available). An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
 
 ```text
 GET /ddays?page=0&size=20&sort=date,asc
@@ -237,6 +237,8 @@ D-Days are only the caller's rows whose `date` falls in the month, including the
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `JWT_SECRET` | none | HMAC key, UTF-8, at least 32 bytes. Do not commit it. |
+| `TRING_DDAY_KEYRING` | required | Separate AES-256 keyring, first key active. See [provisioning and rotation](docs/dday-name-encryption.md). |
+| `TRING_DDAY_BACKFILL_ENABLED` | false | Explicitly enable the bounded legacy name migration after release review. |
 | `JWT_ACCESS_TTL` | `30m` | Access token lifetime. A Spring `Duration`, such as `30m` or `1h`. |
 | `JWT_REFRESH_TTL` | `14d` | Refresh token lifetime. |
 | `API_DOCS_ENABLED` | `false` | `true`는 Scalar(`/docs`)와 OpenAPI(`/v3/api-docs`)를 켭니다. `local`이 아닐 때 `API_DOCS_USERNAME`과 `API_DOCS_PASSWORD`가 둘 다 없으면 기동하지 않습니다. |
@@ -251,6 +253,7 @@ When `JWT_SECRET` is unset, any profile other than `prod` generates an ephemeral
 
 ```bash
 export JWT_SECRET="$(openssl rand -base64 32)"
+# Set TRING_DDAY_KEYRING from your existing private runtime secret; do not regenerate on restart.
 export JWT_ACCESS_TTL=30m
 export JWT_REFRESH_TTL=14d
 export OAUTH_GOOGLE_CLIENT_IDS='google-web-client-id,google-ios-client-id'
@@ -277,6 +280,7 @@ export API_DOCS_USERNAME='docs-admin'
 export API_DOCS_PASSWORD="$(openssl rand -base64 32)"
 export API_DOCS_ENABLED=true
 export JWT_SECRET="$(openssl rand -base64 32)"
+# Set TRING_DDAY_KEYRING from your existing private runtime secret; do not regenerate on restart.
 ./gradlew bootRun
 ```
 
@@ -286,6 +290,7 @@ export JWT_SECRET="$(openssl rand -base64 32)"
 export API_DOCS_USERNAME='docs-admin'
 export API_DOCS_PASSWORD="$(openssl rand -base64 32)"
 export JWT_SECRET="$(openssl rand -base64 32)"
+# Set TRING_DDAY_KEYRING from your existing private runtime secret; do not regenerate on restart.
 export SPRING_PROFILES_ACTIVE=local
 ./gradlew bootRun
 ```

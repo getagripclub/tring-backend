@@ -60,7 +60,7 @@ internal fun ddayOrderBy(orders: List<DdayOrder>): String {
             val column =
                 when (order.field) {
                     DdaySortField.DATE -> "target_date"
-                    DdaySortField.NAME -> "name"
+                    DdaySortField.NAME -> error("Name sorting requires plaintext in the application")
                     DdaySortField.CREATED_AT -> "created_at"
                     DdaySortField.UPDATED_AT -> "updated_at"
                 }
@@ -143,3 +143,36 @@ private fun unknownSortField(property: String): String {
 private fun badRequest(message: String): AuthRejectedException = AuthRejectedException(HttpStatus.BAD_REQUEST, message)
 
 private const val FIELD_MESSAGE_MAX = 40
+
+/** PostgreSQL UUID ordering is unsigned byte order; UUID text has the same ordering.
+ * Names use Unicode code-point order, independent of the database locale. */
+internal fun ddayResponseComparator(orders: List<DdayOrder>): Comparator<DdayResponse> =
+    Comparator { a, b ->
+        for (order in orders) {
+            val comparison =
+                when (order.field) {
+                    DdaySortField.DATE -> a.date.compareTo(b.date)
+                    DdaySortField.NAME -> compareNames(a.name, b.name)
+                    DdaySortField.CREATED_AT -> a.createdAt.compareTo(b.createdAt)
+                    DdaySortField.UPDATED_AT -> a.updatedAt.compareTo(b.updatedAt)
+                }
+            if (comparison != 0) return@Comparator if (order.direction == SortDirection.ASC) comparison else -comparison
+        }
+        a.id.toString().compareTo(b.id.toString())
+    }
+
+private fun compareNames(
+    a: String,
+    b: String,
+): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        val left = a.codePointAt(i)
+        val right = b.codePointAt(j)
+        if (left != right) return left.compareTo(right)
+        i += Character.charCount(left)
+        j += Character.charCount(right)
+    }
+    return (a.length - i).compareTo(b.length - j)
+}
