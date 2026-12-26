@@ -6,7 +6,6 @@ import jakarta.validation.ConstraintValidator
 import jakarta.validation.ConstraintValidatorContext
 import jakarta.validation.Payload
 import jakarta.validation.constraints.NotNull
-import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -43,11 +42,10 @@ data class DdayResponse(
 }
 
 internal fun StoredDday.toApiResponse(
-    calendar: Clock,
+    today: LocalDate,
     plaintextName: String,
-): DdayResponse {
-    val today = LocalDate.now(calendar)
-    return DdayResponse(
+): DdayResponse =
+    DdayResponse(
         id = id,
         name = plaintextName,
         date = date,
@@ -55,7 +53,6 @@ internal fun StoredDday.toApiResponse(
         createdAt = createdAt,
         updatedAt = updatedAt,
     )
-}
 
 data class DdayPageResponse(
     val content: List<DdayResponse>,

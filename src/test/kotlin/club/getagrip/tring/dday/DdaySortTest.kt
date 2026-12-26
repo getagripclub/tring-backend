@@ -41,10 +41,10 @@ class DdaySortTest {
             DdayOrder(DdaySortField.DATE, SortDirection.ASC),
         )
 
-        assertBad(listOf("userId,asc"), "sort field userId is not allowed")
-        assertBad(listOf("id,asc"), "sort field id is not allowed")
-        assertBad(listOf("target_date,asc"), "sort field target_date is not allowed")
-        assertBad(listOf("date,sideways"), "sort direction sideways is invalid")
+        assertBad(listOf("userId,asc"), "sort field is not allowed")
+        assertBad(listOf("id,asc"), "sort field is not allowed")
+        assertBad(listOf("target_date,asc"), "sort field is not allowed")
+        assertBad(listOf("date,sideways"), "sort direction is invalid")
         assertBad(listOf("date,asc,extra"), "sort is invalid")
         assertBad(listOf(""), "sort is invalid")
         assertBad(listOf("name,asc", "name,desc"), "sort field name is duplicated")
