@@ -3,6 +3,7 @@ package club.getagrip.tring
 import club.getagrip.tring.auth.ApiDocsProperties
 import club.getagrip.tring.auth.AuthProperties
 import club.getagrip.tring.auth.OAuthProperties
+import club.getagrip.tring.database.DatabaseMigration
 import club.getagrip.tring.holiday.AdminProperties
 import club.getagrip.tring.holiday.HolidayProperties
 import club.getagrip.tring.time.TimeProperties
@@ -10,6 +11,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.runApplication
 import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+import org.springframework.context.ApplicationContextInitializer
+import org.springframework.context.ConfigurableApplicationContext
 import java.util.TimeZone
 
 @SpringBootApplication(exclude = [UserDetailsServiceAutoConfiguration::class])
@@ -31,5 +34,21 @@ class TringApplication {
 }
 
 fun main(args: Array<String>) {
-    runApplication<TringApplication>(*args)
+    if (args.contentEquals(arrayOf("--migrate-db"))) {
+        DatabaseMigration.run()
+    } else {
+        runApplication<TringApplication>(*args) {
+            addInitializers(
+                ApplicationContextInitializer<ConfigurableApplicationContext> { context ->
+                    val environment = context.environment
+                    check(environment.getProperty("spring.flyway.enabled", Boolean::class.java, true) == true) {
+                        "Runtime database validation cannot be disabled"
+                    }
+                    check(listOf("url", "user", "password").none { !environment.getProperty("spring.flyway.$it").isNullOrBlank() }) {
+                        "Runtime Flyway must use the application datasource"
+                    }
+                },
+            )
+        }
+    }
 }

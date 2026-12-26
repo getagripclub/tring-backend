@@ -1,7 +1,10 @@
 package tring.testsupport
 
+import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy
 import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.test.context.support.TestPropertySourceUtils
 import java.util.UUID
 
@@ -20,6 +23,11 @@ internal object TestPostgres {
 
 class PostgresTestInitializer : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
+        // This fixture owns its disposable schema. Production uses a validate-only strategy.
+        val migration = RootBeanDefinition(FlywayMigrationStrategy::class.java)
+        migration.setInstanceSupplier { FlywayMigrationStrategy { it.migrate() } }
+        migration.isPrimary = true
+        (context as GenericApplicationContext).registerBeanDefinition("testSchemaMigration", migration)
         val schema = TestPostgres.schema()
         val separator = if ("?" in TestPostgres.url) "&" else "?"
         TestPropertySourceUtils.addInlinedPropertiesToEnvironment(
