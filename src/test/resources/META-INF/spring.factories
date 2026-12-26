@@ -1,1 +1,1 @@
-org.springframework.context.ApplicationContextInitializer=dday.testsupport.PostgresTestInitializer
+org.springframework.context.ApplicationContextInitializer=tring.testsupport.PostgresTestInitializer
