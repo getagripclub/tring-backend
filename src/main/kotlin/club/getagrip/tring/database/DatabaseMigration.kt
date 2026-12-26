@@ -1,6 +1,6 @@
 package club.getagrip.tring.database
 
-import club.getagrip.tring.time.UtcTimestampMigration
+import club.getagrip.dday.time.UtcTimestampMigration
 import org.flywaydb.core.Flyway
 import java.sql.Connection
 
