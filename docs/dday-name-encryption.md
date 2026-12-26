@@ -68,3 +68,11 @@ To rotate without losing data:
   SQL bind values or exception details. DTO string conversion is redacted but
   HTTPS terminators and application memory still handle plaintext. No claim is made
   that runtime administrators or intentional logging are prevented from reading it.
+
+## Future RLS rollout
+
+Before enabling row-level security, review the separate [RLS encryption migration,
+backup and restore plan](rls-encryption-backup-plan.md). The existing backfill must
+not use a privileged HTTP runtime connection or assume an empty application-role
+query proves migration completion. Full backup/restore and key retention must be
+rehearsed under the separated role design.
