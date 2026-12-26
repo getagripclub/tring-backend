@@ -133,3 +133,41 @@ test('recheck the linked PR when the issue closes and publish failure', async ()
   }), false);
   assert.deepEqual(writes, ['pending', 'failure']);
 });
+
+test('ordinary PR checks use GET only and return native job success or failure', async () => {
+  for (const [pr, linkedIssue, expected] of [
+    [request(), issue, true],
+    [request({ body: body.replace('Closes #42', 'See #42') }), undefined, false],
+    [request(), { ...issue, state: 'closed' }, false],
+    [request({ draft: true }), undefined, true],
+  ]) {
+    const calls = [];
+    const fake = async (path, method = 'GET') => {
+      calls.push([path, method]);
+      assert.equal(method, 'GET');
+      if (path === '/pulls/17') return pr;
+      if (path === '/issues/42') return linkedIssue;
+      assert.fail(`Unexpected request: ${path}`);
+    };
+    assert.equal(await verify(fake, { pull_request: {}, number: 17 }, {}, { publishStatus: false }), expected);
+    assert.ok(calls.length >= 1);
+    assert.ok(calls.every(([, method]) => method === 'GET'));
+  }
+});
+
+test('read-only validation cannot scan unrelated PRs or be invoked for an issue event', async () => {
+  for (const event of [{}, { issue: { number: 42 } }, { pull_request: {}, number: '17' }, { pull_request: {}, number: -1 }]) {
+    await assert.rejects(verify(() => assert.fail('No API calls expected'), event, {}, { publishStatus: false }),
+      /requires a pull request event/);
+  }
+});
+
+test('trusted manual and issue rechecks skip drafts without writing a failed status', async () => {
+  const fake = async (path, method = 'GET') => {
+    assert.equal(method, 'GET');
+    if (path.startsWith('/pulls?')) return [request({ draft: true })];
+    if (path === '/pulls/17') return request({ draft: true });
+    assert.fail(`Unexpected request: ${path}`);
+  };
+  assert.equal(await verify(fake, { issue: { number: 42 } }, {}), true);
+});
