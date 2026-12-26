@@ -1,4 +1,6 @@
-# dday
+# Tring
+
+The application package is `club.getagrip.tring` and configuration uses `tring.*`. Existing documented environment variables remain unchanged; previous direct `dday.*` property overrides are accepted as fallback during the naming transition. The `/ddays` and `/schedules` API contracts, D-Day storage schema and cryptographic associated data remain unchanged. The historical V6 Java migration stays at its original package/path and checksum.
 
 D-Day countdown service. This repository is the Kotlin backend. The application stores data in PostgreSQL 17.
 
@@ -60,7 +62,7 @@ Holidays come from the KASI 특일 정보 API on data.go.kr. Sync calls three op
 
 Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on PostgreSQL. There is no JPA and no Hibernate, so there is no `hibernate.jdbc.time_zone`. Instants are `TIMESTAMP WITH TIME ZONE` values written as UTC. See [Time](#time).
 
-The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
+The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `tring.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
 
 ```bash
 export DATA_GO_KR_SERVICE_KEY='your-key'
@@ -257,7 +259,7 @@ export JWT_SECRET="$(openssl rand -base64 32)"
 export JWT_ACCESS_TTL=30m
 export JWT_REFRESH_TTL=14d
 export OAUTH_GOOGLE_CLIENT_IDS='google-web-client-id,google-ios-client-id'
-export OAUTH_APPLE_CLIENT_IDS='club.getagrip.dday'
+export OAUTH_APPLE_CLIENT_IDS='club.getagrip.tring'
 export OAUTH_KAKAO_CLIENT_IDS='kakao-rest-api-key'
 export OAUTH_NAVER_CLIENT_IDS='naver-client-id'
 ./gradlew bootRun

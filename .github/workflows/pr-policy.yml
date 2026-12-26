@@ -1,7 +1,7 @@
 name: PR policy
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
   issues:
@@ -12,18 +12,38 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
-  statuses: write
 
 jobs:
   validate:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
-      # This job can write a status. Never check out or execute the PR head here.
+      # A normal PR job has no writable token or repository secrets for fork PRs.
+      # Report via the native job result; do not POST a commit status.
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
       - name: Validate issue and checkpoints
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/github-workflow.mjs verify-readonly
+
+  recheck:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # Only trusted issue/manual events may publish an authoritative head status.
+      # Never check out or execute PR code in this job.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Recheck linked PRs
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/github-workflow.mjs verify
