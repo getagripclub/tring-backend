@@ -109,6 +109,24 @@ class HolidaySyncEndpointTest(
     }
 
     @Test
+    fun `incomplete catalog response does not delete stored records`() {
+        insert(20260301, "기존")
+        kasi.response = { _, year, _, pageNo ->
+            if (pageNo == 1) {
+                holidayJson(year).replace("\"totalCount\": 1", "\"totalCount\": 2")
+            } else {
+                EMPTY_PAGE
+            }
+        }
+        val synced = post("/admin/holidays/sync?year=2026", TOKEN)
+        val result = mapper.readTree(synced.body).path("years").get(0)
+        assertThat(result.path("status").asString()).isEqualTo("failed")
+        val items = mapper.readTree(get("/holidays?year=2026").body)
+        assertThat(items.size()).isEqualTo(1)
+        assertThat(items.get(0).path("name").asString()).isEqualTo("기존")
+    }
+
+    @Test
     fun `a failed year is reported and its stored rows stay`() {
         insert(20270101, "기존")
         kasi.response = { _, year, month, pageNo ->

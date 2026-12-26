@@ -113,7 +113,7 @@ class HolidaySyncServiceTest {
                 }
                 when (pageNo) {
                     1 -> page(items = listOf(item(year, 1, 1, "신정")), totalCount = 2)
-                    2 -> page(items = listOf(item(year, 3, 1, "삼일절")), totalCount = 2)
+                    2 -> page(items = listOf(item(year, 3, 1, "삼일절")), totalCount = 2, pageNo = 2)
                     else -> error("unexpected page $pageNo")
                 }
             }
@@ -130,6 +130,30 @@ class HolidaySyncServiceTest {
             KasiOperation.ANNIVERSARY,
         )
         assertThat(checkNotNull(repository.replaced).map { it.dateName }).containsExactly("신정", "삼일절")
+    }
+
+    @Test
+    fun `incomplete and inconsistent upstream pages preserve stored holidays`() {
+        val first = item(2026, 1, 1, "신정")
+        val second = item(2026, 3, 1, "삼일절")
+        val invalidPages =
+            listOf(
+                page(emptyList(), totalCount = 2, pageNo = 2),
+                page(listOf(second), totalCount = 1, pageNo = 2),
+                page(listOf(second), totalCount = 2, pageNo = 1),
+                page(listOf(first), totalCount = 2, pageNo = 2),
+                page(listOf(item(2027, 3, 1, "삼일절")), totalCount = 2, pageNo = 2),
+            )
+        for (invalid in invalidPages) {
+            val api =
+                FakeKasiApi { _, _, _, pageNo ->
+                    if (pageNo == 1) page(listOf(first), totalCount = 2) else invalid
+                }
+            val repository = RecordingHolidayRepository()
+            val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
+            assertThat(result.status).isEqualTo(HolidaySyncStatus.FAILED)
+            assertThat(repository.replaced).isNull()
+        }
     }
 
     @Test
@@ -318,6 +342,7 @@ class HolidaySyncServiceTest {
     private fun page(
         items: List<String>,
         totalCount: Int,
+        pageNo: Int = 1,
     ): String {
         val itemsJson =
             when (items.size) {
@@ -326,7 +351,7 @@ class HolidaySyncServiceTest {
                 else -> """{"item":[${items.joinToString(",")}]}"""
             }
         return """
-            {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":$itemsJson,"numOfRows":100,"pageNo":1,"totalCount":$totalCount}}}
+            {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":$itemsJson,"numOfRows":100,"pageNo":$pageNo,"totalCount":$totalCount}}}
             """.trimIndent()
     }
 

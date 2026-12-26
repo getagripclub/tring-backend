@@ -27,7 +27,7 @@ class HolidaySyncService(
                     "year must be between $HOLIDAY_YEAR_MIN and $HOLIDAY_YEAR_MAX",
                 )
             }
-            val fetched = fetchYear(year).filter { it.locdate / 10000 == year }
+            val fetched = fetchYear(year)
             if (fetched.isEmpty()) {
                 log.info("KASI returned no special days for {}; stored rows were left unchanged", year)
                 return HolidayYearSync(year, HolidaySyncStatus.UNCHANGED, count = 0)
@@ -85,12 +85,23 @@ class HolidaySyncService(
         month: Int?,
     ): List<KoreanHoliday> {
         val items = mutableListOf<KoreanHoliday>()
+        val seen = mutableSetOf<KoreanHoliday>()
+        var expectedTotal: Int? = null
         var page = 1
         while (page <= MAX_PAGES) {
             val parsed = parser.parse(api.fetch(operation, year, month, page))
+            val total = expectedTotal ?: parsed.totalCount.also { expectedTotal = it }
+            // Never replace the stored year with a partial or inconsistent upstream snapshot.
+            if (parsed.pageNo != page || total < 0 || parsed.totalCount != total ||
+                parsed.items.any { it.locdate / 10000 != year || (month != null && it.locdate / 100 % 100 != month) || it in seen }
+            ) {
+                throw KasiApiException("KASI ${operation.path} response for $year had inconsistent pagination")
+            }
+            seen += parsed.items
             items += parsed.items.map { it.copy(source = operation.source) }
-            if (parsed.items.isEmpty() || items.size >= parsed.totalCount) {
-                return items
+            if (items.size == total) return items
+            if (items.size > total || parsed.items.isEmpty()) {
+                throw KasiApiException("KASI ${operation.path} response for $year was incomplete")
             }
             page += 1
         }
