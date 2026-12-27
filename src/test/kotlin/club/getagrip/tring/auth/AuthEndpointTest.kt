@@ -18,6 +18,7 @@ import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit
 )
 class AuthEndpointTest(
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val dataSource: DataSource,
 ) {
     @field:LocalServerPort
     var port: Int = 0
@@ -136,7 +138,7 @@ class AuthEndpointTest(
         val badEmail = http.post("/auth/oauth/google", oauthLoginJson("user-1", "not-an-email", "Nick"))
 
         assertThat(invalid.status).isEqualTo(401)
-        assertThat(invalid.body).isEqualTo("""{"error":"OAuth token is invalid"}""")
+        assertThat(mapper.readTree(invalid.body).path("error").asString()).isEqualTo("OAuth token is invalid")
         assertThat(unavailable.status).isEqualTo(503)
         assertThat(unavailable.body).contains("Naver sign-in is unavailable")
         assertThat(missing.status).isEqualTo(400)
@@ -165,7 +167,7 @@ class AuthEndpointTest(
         val facebook = http.post("/auth/oauth/facebook", oauthLoginJson("user-1", "a@example.com"))
         val blankProvider = http.post("/auth/oauth/password", oauthLoginJson("user-1"))
         assertThat(facebook.status).isEqualTo(400)
-        assertThat(facebook.body).isEqualTo("""{"error":"Unsupported OAuth provider"}""")
+        assertThat(mapper.readTree(facebook.body).path("error").asString()).isEqualTo("Unsupported OAuth provider")
         assertThat(blankProvider.status).isEqualTo(400)
         assertThat(blankProvider.body).isEqualTo(facebook.body)
         assertThat(count("app_user")).isZero()
@@ -229,6 +231,90 @@ class AuthEndpointTest(
     }
 
     @Test
+    fun `concurrent first logins return one success and one conflict without orphan accounts`() {
+        val subject = "first-login-race-${UUID.randomUUID()}"
+        val gate = 49382712L
+        jdbc
+            .sql(
+                """
+                CREATE FUNCTION pause_social_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN PERFORM pg_advisory_xact_lock($gate); RETURN NEW; END
+                $$
+                """.trimIndent(),
+            ).update()
+        jdbc
+            .sql(
+                "CREATE TRIGGER pause_social_insert BEFORE INSERT ON social_account FOR EACH ROW EXECUTE FUNCTION pause_social_insert()",
+            ).update()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            dataSource.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute("SELECT pg_advisory_lock($gate)")
+                    try {
+                        val requests =
+                            List(2) {
+                                pool.submit<HttpResult> { http.post("/auth/oauth/google", oauthLoginJson(subject)) }
+                            }
+                        awaitLock("locktype = 'advisory' AND objid = $gate", minimumWaiters = 2)
+                        statement.execute("SELECT pg_advisory_unlock($gate)")
+                        val results = requests.map { it.get(10, TimeUnit.SECONDS) }
+                        assertThat(results.map { it.status }).containsExactlyInAnyOrder(200, 409)
+                        val conflict = mapper.readTree(results.single { it.status == 409 }.body)
+                        assertThat(conflict.path("code").asString()).isEqualTo("ACCOUNT_ALREADY_REGISTERED")
+                        assertThat(conflict.path("message").asString()).isEqualTo(conflict.path("error").asString())
+                        assertThat(conflict.path("error").asString())
+                            .isEqualTo("동일 계정의 가입이 이미 완료되었습니다. 다시 로그인해 주세요.")
+                        val winner = open(results.single { it.status == 200 })
+                        assertThat(count("app_user")).isEqualTo(1)
+                        assertThat(count("social_account")).isEqualTo(1)
+                        assertThat(count("refresh_token")).isEqualTo(1)
+                        assertThat(http.get("/users/me", winner.access).status).isEqualTo(200)
+                        val later = session("google", subject)
+                        assertThat(later.userId).isEqualTo(winner.userId)
+                        assertThat(count("app_user")).isEqualTo(1)
+                        assertThat(count("refresh_token")).isEqualTo(2)
+                    } finally {
+                        statement.execute("SELECT pg_advisory_unlock($gate)")
+                    }
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+            jdbc.sql("DROP TRIGGER pause_social_insert ON social_account").update()
+            jdbc.sql("DROP FUNCTION pause_social_insert()").update()
+        }
+    }
+
+    @Test
+    fun `session issuance failure rolls back the new account and user`() {
+        jdbc
+            .sql(
+                """
+                CREATE FUNCTION fail_session_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'synthetic session insert failure' USING ERRCODE = '23514'; END
+                $$
+                """.trimIndent(),
+            ).update()
+        jdbc
+            .sql(
+                "CREATE TRIGGER fail_session_insert BEFORE INSERT ON refresh_token FOR EACH ROW EXECUTE FUNCTION fail_session_insert()",
+            ).update()
+        val subject = "failed-registration-${UUID.randomUUID()}"
+        try {
+            assertThat(http.post("/auth/oauth/google", oauthLoginJson(subject)).status).isEqualTo(500)
+            assertThat(count("app_user")).isZero()
+            assertThat(count("social_account")).isZero()
+            assertThat(count("refresh_token")).isZero()
+        } finally {
+            jdbc.sql("DROP TRIGGER fail_session_insert ON refresh_token").update()
+            jdbc.sql("DROP FUNCTION fail_session_insert()").update()
+        }
+        assertThat(http.post("/auth/oauth/google", oauthLoginJson(subject)).status).isEqualTo(200)
+        assertThat(count("app_user")).isEqualTo(1)
+    }
+
+    @Test
     fun `concurrent refreshes issue one replacement and commit family revocation`() {
         val first = session("google", "race-${UUID.randomUUID()}")
         val start = CyclicBarrier(2)
@@ -247,6 +333,73 @@ class AuthEndpointTest(
             val winner = open(results.single { it.status == 200 })
             assertThat(http.post("/auth/refresh", token(winner.refresh)).status).isEqualTo(401)
         }
+    }
+
+    @Test
+    fun `ancestor replay cannot leave a concurrently issued descendant active`() {
+        val subject = "user-${UUID.randomUUID()}"
+        val first = session("google", subject)
+        val independent = session("google", subject)
+        val successor = open(http.post("/auth/refresh", token(first.refresh)))
+        // Pause the next INSERT after the active token has been claimed. This makes the
+        // rotation/replay interleaving reproducible against real PostgreSQL via HTTP.
+        val gate = 49382711L
+        jdbc
+            .sql(
+                """
+                CREATE FUNCTION pause_refresh_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN PERFORM pg_advisory_xact_lock($gate); RETURN NEW; END
+                $$
+                """.trimIndent(),
+            ).update()
+        jdbc
+            .sql(
+                "CREATE TRIGGER pause_refresh_insert BEFORE INSERT ON refresh_token FOR EACH ROW EXECUTE FUNCTION pause_refresh_insert()",
+            ).update()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            dataSource.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute("SELECT pg_advisory_lock($gate)")
+                    try {
+                        val rotating = pool.submit<HttpResult> { http.post("/auth/refresh", token(successor.refresh)) }
+                        awaitLock("locktype = 'advisory' AND objid = $gate")
+                        val replay = pool.submit<HttpResult> { http.post("/auth/refresh", token(first.refresh)) }
+                        awaitLock("locktype = 'transactionid'")
+                        statement.execute("SELECT pg_advisory_unlock($gate)")
+                        val descendant = open(rotating.get(10, TimeUnit.SECONDS))
+                        assertThat(replay.get(10, TimeUnit.SECONDS).status).isEqualTo(401)
+                        assertThat(http.post("/auth/refresh", token(descendant.refresh)).status).isEqualTo(401)
+                        assertThat(http.post("/auth/refresh", token(independent.refresh)).status).isEqualTo(200)
+                    } finally {
+                        statement.execute("SELECT pg_advisory_unlock($gate)")
+                    }
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+            jdbc.sql("DROP TRIGGER pause_refresh_insert ON refresh_token").update()
+            jdbc.sql("DROP FUNCTION pause_refresh_insert()").update()
+        }
+    }
+
+    private fun awaitLock(
+        condition: String,
+        minimumWaiters: Int = 1,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            if (jdbc
+                    .sql(
+                        "SELECT COUNT(*) FROM pg_locks WHERE NOT granted AND $condition",
+                    ).query(Long::class.java)
+                    .single() >= minimumWaiters
+            ) {
+                return
+            }
+            Thread.sleep(10)
+        }
+        error("Concurrent request did not reach the expected database lock")
     }
 
     @Test
@@ -272,7 +425,7 @@ class AuthEndpointTest(
     fun `protected endpoint requires a user access token`() {
         val missing = http.get("/users/me")
         assertThat(missing.status).isEqualTo(401)
-        assertThat(missing.body).isEqualTo("""{"error":"Authentication is required"}""")
+        assertThat(mapper.readTree(missing.body).path("error").asString()).isEqualTo("Authentication is required")
         assertThat(missing.setCookie).isNull()
 
         val garbage = http.get("/users/me", "not-a-jwt")
@@ -290,7 +443,8 @@ class AuthEndpointTest(
 
         val adminWithUser = http.post("/admin/holidays/sync", token = created.access)
         assertThat(adminWithUser.status).isEqualTo(401)
-        assertThat(adminWithUser.body).contains("Admin token")
+        assertThat(mapper.readTree(adminWithUser.body).path("code").asString()).isEqualTo("AUTHENTICATION_REQUIRED")
+        assertThat(mapper.readTree(adminWithUser.body).path("message").asString()).isEqualTo("Admin token is missing or invalid")
 
         val admin = http.post("/admin/holidays/sync", token = "test-admin-token")
         assertThat(admin.status).isEqualTo(503)
@@ -366,7 +520,14 @@ class OAuthUnconfiguredProviderTest {
     fun `a provider without client ids is unavailable`() {
         val google = http.post("/auth/oauth/google", oauthLoginJson("google-user", "a@example.com"))
         assertThat(google.status).isEqualTo(503)
-        assertThat(google.body).isEqualTo("""{"error":"Google sign-in is not configured"}""")
+        assertThat(
+            JsonMapper
+                .builder()
+                .build()
+                .readTree(google.body)
+                .path("error")
+                .asString(),
+        ).isEqualTo("Google sign-in is not configured")
 
         val naver = http.post("/auth/oauth/naver", oauthLoginJson("naver-user", "a@example.com"))
         assertThat(naver.status).isEqualTo(200)

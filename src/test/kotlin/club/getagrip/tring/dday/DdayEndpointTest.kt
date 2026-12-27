@@ -115,7 +115,8 @@ class DdayEndpointTest(
         val absent = http.get("/ddays/$missing", owner.access)
         assertThat(hidden.status).isEqualTo(404)
         assertThat(absent.status).isEqualTo(404)
-        assertThat(hidden.body).isEqualTo("""{"error":"D-Day was not found"}""")
+        assertThat(mapper.readTree(hidden.body).path("error").asString()).isEqualTo("D-Day was not found")
+        assertThat(mapper.readTree(hidden.body).path("code").asString()).isEqualTo("DDAY_NOT_FOUND")
         assertThat(hidden.body).isEqualTo(absent.body)
 
         assertThat(http.put("/ddays/$id", body("Stolen", "2026-06-06"), other.access).body).isEqualTo(hidden.body)
@@ -174,10 +175,11 @@ class DdayEndpointTest(
 
         val missing = http.get("/ddays")
         assertThat(missing.status).isEqualTo(401)
-        assertThat(missing.body).isEqualTo("""{"error":"Authentication is required"}""")
+        assertThat(mapper.readTree(missing.body).path("error").asString()).isEqualTo("Authentication is required")
+        assertThat(mapper.readTree(missing.body).path("code").asString()).isEqualTo("AUTHENTICATION_REQUIRED")
         val paged = http.get("/ddays?page=0&size=10&sort=name,desc")
         assertThat(paged.status).isEqualTo(401)
-        assertThat(paged.body).isEqualTo("""{"error":"Authentication is required"}""")
+        assertThat(mapper.readTree(paged.body).path("error").asString()).isEqualTo("Authentication is required")
         assertThat(http.get("/ddays?page=0&size=10&sort=date,asc", "not-a-jwt").status).isEqualTo(401)
         assertThat(http.post("/ddays", body("Trip", "2026-01-01")).status).isEqualTo(401)
         assertThat(http.get("/ddays/$id").status).isEqualTo(401)

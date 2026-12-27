@@ -1,8 +1,5 @@
 package club.getagrip.tring.dday
 
-import club.getagrip.tring.auth.AuthRejectedException
-import org.springframework.http.HttpStatus
-
 internal const val DDAY_PAGE_SIZE_DEFAULT = 20
 internal const val DDAY_PAGE_SIZE_MAX = 100
 
@@ -28,14 +25,14 @@ internal data class DdayOrder(
 
 internal fun requirePage(page: Int): Int {
     if (page < 0) {
-        throw AuthRejectedException(HttpStatus.BAD_REQUEST, "page must be zero or greater")
+        throw InvalidPageException()
     }
     return page
 }
 
 internal fun requirePageSize(size: Int): Int {
     if (size < 1) {
-        throw AuthRejectedException(HttpStatus.BAD_REQUEST, "size must be at least 1")
+        throw InvalidPageSizeException()
     }
     return minOf(size, DDAY_PAGE_SIZE_MAX)
 }
@@ -74,14 +71,14 @@ private fun parseOneSort(
 ): DdayOrder {
     val trimmed = value.trim()
     if (trimmed.isEmpty()) {
-        throw badRequest("sort is invalid")
+        throw InvalidSortFormatException()
     }
     val parts = trimmed.split(',')
     if (parts.size !in 1..2) {
-        throw badRequest("sort is invalid")
+        throw InvalidSortFormatException()
     }
     val property = parts[0].trim()
-    val field = DdaySortField.entries.firstOrNull { it.apiName == property } ?: throw badRequest("sort field is not allowed")
+    val field = DdaySortField.entries.firstOrNull { it.apiName == property } ?: throw UnsupportedSortFieldException()
     val direction =
         if (parts.size == 1) {
             SortDirection.ASC
@@ -89,7 +86,7 @@ private fun parseOneSort(
             sortDirection(parts[1])
         }
     if (!seen.add(field)) {
-        throw badRequest("sort field ${field.apiName} is duplicated")
+        throw DuplicateSortFieldException(field)
     }
     return DdayOrder(field, direction)
 }
@@ -99,12 +96,10 @@ private fun sortDirection(raw: String): SortDirection {
     return when (token.lowercase()) {
         "asc" -> SortDirection.ASC
         "desc" -> SortDirection.DESC
-        "" -> throw badRequest("sort is invalid")
-        else -> throw badRequest("sort direction is invalid")
+        "" -> throw InvalidSortFormatException()
+        else -> throw InvalidSortDirectionException()
     }
 }
-
-private fun badRequest(message: String): AuthRejectedException = AuthRejectedException(HttpStatus.BAD_REQUEST, message)
 
 /** PostgreSQL UUID ordering is unsigned byte order; UUID text has the same ordering.
  * Names use Unicode code-point order, independent of the database locale. */

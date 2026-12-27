@@ -94,6 +94,19 @@ class KasiHolidayClientTest {
     }
 
     @Test
+    fun `upstream HTTP errors do not expose the raw response body`() {
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val marker = "synthetic-private-service-key"
+        server.expect(anything()).andRespond(withStatus(HttpStatus.BAD_REQUEST).body(marker))
+        assertThatThrownBy { client(builder, properties()).fetchRestDeInfo(2026, null, 1) }
+            .isInstanceOf(KasiApiException::class.java)
+            .hasMessageContaining("HTTP 400")
+            .hasMessageNotContaining(marker)
+        server.verify()
+    }
+
+    @Test
     fun `unregistered service key json is not retried`() {
         val builder = RestClient.builder()
         val server = MockRestServiceServer.bindTo(builder).build()

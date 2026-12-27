@@ -1,14 +1,14 @@
 package club.getagrip.tring.schedule
 
-import club.getagrip.tring.auth.AuthRejectedException
 import club.getagrip.tring.auth.AuthService
 import club.getagrip.tring.dday.DdayService
+import club.getagrip.tring.holiday.CalendarPeriodProblem
 import club.getagrip.tring.holiday.HOLIDAY_YEAR_MAX
 import club.getagrip.tring.holiday.HOLIDAY_YEAR_MIN
 import club.getagrip.tring.holiday.HolidayQueryService
+import club.getagrip.tring.holiday.InvalidCalendarPeriodException
 import club.getagrip.tring.holiday.KoreanHoliday
 import club.getagrip.tring.holiday.observedOn
-import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDate
@@ -24,11 +24,11 @@ class ScheduleFacade(
         year: Int?,
         month: Int?,
     ): ScheduleResponse {
-        val errors = mutableListOf<String>()
+        val errors = mutableListOf<CalendarPeriodProblem>()
         val checkedYear = validatedYear(year, errors)
         val checkedMonth = validatedMonth(month, errors)
         if (errors.isNotEmpty() || checkedYear == null || checkedMonth == null) {
-            throw AuthRejectedException(HttpStatus.BAD_REQUEST, errors.joinToString("; "))
+            throw InvalidCalendarPeriodException(errors)
         }
         val start = LocalDate.of(checkedYear, checkedMonth, 1)
         val end = start.withDayOfMonth(start.lengthOfMonth())
@@ -47,14 +47,14 @@ class ScheduleFacade(
 
     private fun validatedYear(
         year: Int?,
-        errors: MutableList<String>,
+        errors: MutableList<CalendarPeriodProblem>,
     ): Int? {
         if (year == null) {
-            errors += "year is required"
+            errors += CalendarPeriodProblem.YEAR_REQUIRED
             return null
         }
         if (year !in HOLIDAY_YEAR_MIN..HOLIDAY_YEAR_MAX) {
-            errors += "year must be between $HOLIDAY_YEAR_MIN and $HOLIDAY_YEAR_MAX"
+            errors += CalendarPeriodProblem.YEAR_OUT_OF_RANGE
             return null
         }
         return year
@@ -62,14 +62,14 @@ class ScheduleFacade(
 
     private fun validatedMonth(
         month: Int?,
-        errors: MutableList<String>,
+        errors: MutableList<CalendarPeriodProblem>,
     ): Int? {
         if (month == null) {
-            errors += "month is required"
+            errors += CalendarPeriodProblem.MONTH_REQUIRED
             return null
         }
         if (month !in 1..12) {
-            errors += "month must be between 1 and 12"
+            errors += CalendarPeriodProblem.MONTH_OUT_OF_RANGE
             return null
         }
         return month

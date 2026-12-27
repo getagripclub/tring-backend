@@ -95,6 +95,23 @@ class DdayEncryptionEndpointTest {
     }
 
     @Test
+    fun `database constraint errors omit rejected row details from exceptions`() {
+        val marker = "synthetic-private-data"
+        jdbc.sql("CREATE TABLE fixture_private_error (value TEXT CHECK (length(value) = 0))").update()
+        try {
+            val failure =
+                runCatching {
+                    jdbc.sql("INSERT INTO fixture_private_error (value) VALUES (:value)").param("value", marker).update()
+                }.exceptionOrNull()
+            assertThat(failure).isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+            val messages = generateSequence(failure) { it.cause }.map { it.message.orEmpty() }.toList()
+            assertThat(messages).allSatisfy { assertThat(it).doesNotContain(marker, "Failing row contains") }
+        } finally {
+            jdbc.sql("DROP TABLE fixture_private_error").update()
+        }
+    }
+
+    @Test
     fun `name sorting stays bounded while date pagination remains available`() {
         val login = signIn()
         jdbc

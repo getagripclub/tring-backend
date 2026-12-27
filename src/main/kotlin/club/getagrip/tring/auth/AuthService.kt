@@ -2,21 +2,14 @@ package club.getagrip.tring.auth
 
 import club.getagrip.tring.time.StorageClock
 import org.slf4j.LoggerFactory
-import org.springframework.dao.DataIntegrityViolationException
-import org.springframework.http.HttpStatus
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.UUID
-
-class AuthRejectedException(
-    val status: HttpStatus,
-    message: String,
-) : RuntimeException(message)
 
 @Service
 class AuthService(
@@ -31,23 +24,16 @@ class AuthService(
     transactionManager: PlatformTransactionManager,
 ) {
     private val transactions = TransactionTemplate(transactionManager)
-    private val newUserTransactions =
-        TransactionTemplate(transactionManager).apply {
-            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
-        }
 
     fun loginWithProvider(
         provider: OAuthProvider,
         request: OAuthLoginRequest,
     ): TokenResponse {
         if (!oauthProperties.isConfigured(provider)) {
-            throw AuthRejectedException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "${provider.displayName} sign-in is not configured",
-            )
+            throw OAuthProviderNotConfiguredException(provider)
         }
         val identity = verify(provider, request)
-        val subject = oauthSubject(identity.providerUserId) ?: throw invalidToken()
+        val subject = oauthSubject(identity.providerUserId) ?: throw InvalidOAuthTokenException()
         val now = clock.instant()
         return checkNotNull(
             transactions.execute {
@@ -65,13 +51,15 @@ class AuthService(
     }
 
     // Reuse detection revokes the family and then rejects. That update must commit.
-    @Transactional(noRollbackFor = [AuthRejectedException::class])
+    @Transactional(noRollbackFor = [InvalidRefreshTokenException::class])
     fun refresh(rawRefreshToken: String): TokenResponse {
-        val now = clock.instant()
         val hash = TokenHasher.sha256(rawRefreshToken)
+        val presented = refreshTokens.findByHash(hash) ?: throw InvalidRefreshTokenException()
+        // A replay of an ancestor must not miss a descendant inserted by a concurrent rotation.
+        val user = users.lockById(presented.userId) ?: throw InvalidRefreshTokenException()
+        val now = clock.instant()
         if (refreshTokens.claimActive(hash, now)) {
-            val existing = refreshTokens.findByHash(hash) ?: throw invalidRefresh()
-            val user = users.findById(existing.userId) ?: throw invalidRefresh()
+            val existing = refreshTokens.findByHash(hash) ?: throw InvalidRefreshTokenException()
             val issued =
                 refreshTokens.insert(
                     userId = user.id,
@@ -84,15 +72,11 @@ class AuthService(
         val existing = refreshTokens.findByHash(hash)
         if (existing?.revokedAt != null) {
             refreshTokens.revokeFamily(existing.familyId, now)
-            log.warn(
-                "Refresh token reuse detected for user {} family {}; revoked the family",
-                existing.userId,
-                existing.familyId,
-            )
+            log.warn("Refresh token reuse detected; revoked the family")
         } else if (existing != null) {
             refreshTokens.deleteByHash(hash)
         }
-        throw invalidRefresh()
+        throw InvalidRefreshTokenException()
     }
 
     @Transactional
@@ -105,10 +89,10 @@ class AuthService(
         val principal = SecurityContextHolder.getContext().authentication?.principal
         val userId =
             principal as? UUID
-                ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
+                ?: throw AuthenticationRequiredException()
         val user =
             users.findById(userId)
-                ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
+                ?: throw AuthenticationRequiredException()
         return user.toResponse()
     }
 
@@ -119,13 +103,10 @@ class AuthService(
         try {
             identities.verify(provider, request, oauthProperties.clientIds(provider))
         } catch (_: OAuthTokenRejectedException) {
-            throw invalidToken()
+            throw InvalidOAuthTokenException()
         } catch (ex: OAuthProviderUnavailableException) {
             log.warn("{} sign-in is unavailable ({})", provider.displayName, ex.javaClass.simpleName)
-            throw AuthRejectedException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "${provider.displayName} sign-in is unavailable",
-            )
+            throw OAuthSignInUnavailableException(provider)
         }
 
     private fun findOrCreate(
@@ -163,19 +144,13 @@ class AuthService(
                 createdAt = now,
                 updatedAt = now,
             )
-        // The insert commits on its own. A concurrent login that loses the unique
-        // (provider, provider user id) race rolls that transaction back, and this
-        // one loads the row that won. Catching the failure in the outer transaction
-        // would mark it rollback-only and drop the refresh token.
+        // Registration and session issuance share the same transaction. A duplicate
+        // social account rejects this request and rolls back the new user as well.
+        users.insert(user)
         try {
-            newUserTransactions.execute {
-                users.insert(user)
-                socialAccounts.insert(account)
-                null
-            }
-        } catch (_: DataIntegrityViolationException) {
-            val raced = socialAccounts.find(provider, subject) ?: throw couldNotCreate()
-            return users.findById(raced.userId) ?: throw couldNotCreate()
+            socialAccounts.insert(account)
+        } catch (_: DuplicateKeyException) {
+            throw AccountAlreadyRegisteredException()
         }
         return user
     }
@@ -187,7 +162,8 @@ class AuthService(
         providerNickname: String?,
         now: Instant,
     ): StoredUser {
-        val current = users.findById(account.userId) ?: throw AuthRejectedException(HttpStatus.UNAUTHORIZED, AUTH_REQUIRED)
+        val current =
+            users.findById(account.userId) ?: throw AuthenticationRequiredException()
         val nickname =
             if (provider == OAuthProvider.APPLE) {
                 current.nickname
@@ -216,15 +192,7 @@ class AuthService(
 
     private fun StoredUser.toResponse(): UserResponse = UserResponse(id = id, email = email, nickname = nickname, createdAt = createdAt)
 
-    private fun invalidToken(): AuthRejectedException = AuthRejectedException(HttpStatus.UNAUTHORIZED, INVALID_OAUTH)
-
-    private fun invalidRefresh(): AuthRejectedException = AuthRejectedException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid")
-
-    private fun couldNotCreate(): AuthRejectedException = AuthRejectedException(HttpStatus.CONFLICT, "Could not create the account")
-
     private companion object {
-        const val INVALID_OAUTH = "OAuth token is invalid"
-        const val AUTH_REQUIRED = "Authentication is required"
         val log = LoggerFactory.getLogger(AuthService::class.java)
     }
 }

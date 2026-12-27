@@ -78,7 +78,7 @@ class KasiHolidayParserTest {
         assertThatThrownBy { parser.parse(fixture("error.xml")) }
             .isInstanceOf(KasiApiException::class.java)
             .hasMessageContaining("30")
-            .hasMessageContaining("SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+            .hasMessageContaining("등록되지 않은 서비스키")
             .hasMessageNotContaining("not JSON")
     }
 
@@ -96,7 +96,19 @@ class KasiHolidayParserTest {
         assertThatThrownBy { parser.parse(fixture("error-result.json")) }
             .isInstanceOf(KasiApiException::class.java)
             .hasMessageContaining("30")
-            .hasMessageContaining("SERVICE KEY IS NOT REGISTERED ERROR.")
+            .hasMessageContaining("등록되지 않은 서비스키")
+    }
+
+    @Test
+    fun `external error messages never echo credentials or raw bodies`() {
+        val marker = "synthetic-private-service-key"
+        for (body in listOf(
+            """{"response":{"header":{"resultCode":"30","resultMsg":"$marker"}}}""",
+            """<OpenAPI_ServiceResponse><returnReasonCode>30</returnReasonCode><returnAuthMsg>$marker</returnAuthMsg></OpenAPI_ServiceResponse>""",
+            "<$marker",
+        )) {
+            assertThatThrownBy { parser.parse(body) }.isInstanceOf(KasiApiException::class.java).hasMessageNotContaining(marker)
+        }
     }
 
     @Test

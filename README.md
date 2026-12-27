@@ -78,6 +78,22 @@ Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and 
 
 Each operation is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December for that operation.
 
+## API errors
+
+Application errors use an HTTP status and a JSON object with `code`, `message`, and the legacy `error` field (an alias of `message`). Handle specific cases by `code`, not by matching prose. For example, concurrent first sign-ins for the same provider account return one success and one HTTP 409:
+
+```json
+{
+  "code": "ACCOUNT_ALREADY_REGISTERED",
+  "message": "동일 계정의 가입이 이미 완료되었습니다. 다시 로그인해 주세요.",
+  "error": "동일 계정의 가입이 이미 완료되었습니다. 다시 로그인해 주세요."
+}
+```
+
+The rejected transaction rolls back; the client can initiate a new sign-in. Every deliberate error is a concrete subclass of the abstract `ApiException` with its own HTTP status, stable code, and explicit public message; unexpected failures return HTTP 500 with `INTERNAL_SERVER_ERROR` and a generic message. Request validation and routing errors retain their HTTP status (and protocol headers). Authentication/authorization failures remain 401/403. Never pass a raw exception message, rejected value, stack trace, SQL detail, or provider response to an API error.
+
+Clients must fall back to a local generic message if the response is missing, unrecognized, or invalid (including errors produced by the proxy or network); existing clients may continue reading `error`. Only safe, explicitly defined application messages should be displayed.
+
 ## Accounts
 
 Clients sign in only with Google, Naver, Kakao, or Apple. There is no email and password signup or login. The client gets a token from the provider and exchanges it here. The first successful exchange for a `(provider, provider user id)` pair creates the user. A later exchange for that pair starts another session for the same user.

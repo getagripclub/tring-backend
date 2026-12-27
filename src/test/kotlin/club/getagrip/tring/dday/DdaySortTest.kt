@@ -1,8 +1,9 @@
 package club.getagrip.tring.dday
 
-import club.getagrip.tring.auth.AuthRejectedException
+import club.getagrip.tring.error.ApiException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.assertj.core.api.Assertions.catchThrowable
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 
@@ -41,13 +42,23 @@ class DdaySortTest {
             DdayOrder(DdaySortField.DATE, SortDirection.ASC),
         )
 
-        assertBad(listOf("userId,asc"), "sort field is not allowed")
-        assertBad(listOf("id,asc"), "sort field is not allowed")
-        assertBad(listOf("target_date,asc"), "sort field is not allowed")
-        assertBad(listOf("date,sideways"), "sort direction is invalid")
-        assertBad(listOf("date,asc,extra"), "sort is invalid")
-        assertBad(listOf(""), "sort is invalid")
-        assertBad(listOf("name,asc", "name,desc"), "sort field name is duplicated")
+        assertBad(listOf("userId,asc"), "sort field is not allowed", UnsupportedSortFieldException::class.java, "UNSUPPORTED_SORT_FIELD")
+        assertBad(listOf("id,asc"), "sort field is not allowed", UnsupportedSortFieldException::class.java, "UNSUPPORTED_SORT_FIELD")
+        assertBad(
+            listOf("target_date,asc"),
+            "sort field is not allowed",
+            UnsupportedSortFieldException::class.java,
+            "UNSUPPORTED_SORT_FIELD",
+        )
+        assertBad(listOf("date,sideways"), "sort direction is invalid", InvalidSortDirectionException::class.java, "INVALID_SORT_DIRECTION")
+        assertBad(listOf("date,asc,extra"), "sort is invalid", InvalidSortFormatException::class.java, "INVALID_SORT_FORMAT")
+        assertBad(listOf(""), "sort is invalid", InvalidSortFormatException::class.java, "INVALID_SORT_FORMAT")
+        assertBad(
+            listOf("name,asc", "name,desc"),
+            "sort field name is duplicated",
+            DuplicateSortFieldException::class.java,
+            "DUPLICATE_SORT_FIELD",
+        )
         assertBadPage { requirePage(-1) }
         assertBadSize { requirePageSize(0) }
         assertBadSize { requirePageSize(-5) }
@@ -56,23 +67,25 @@ class DdaySortTest {
     private fun assertBad(
         raw: List<String>,
         message: String,
+        type: Class<out ApiException>,
+        code: String,
     ) {
-        assertThatThrownBy { parseDdaySort(raw) }
-            .isInstanceOf(AuthRejectedException::class.java)
-            .hasMessage(message)
-            .extracting("status")
-            .isEqualTo(HttpStatus.BAD_REQUEST)
+        val failure = catchThrowable { parseDdaySort(raw) }
+        assertThat(failure).isExactlyInstanceOf(type).hasMessage(message)
+        val error = failure as ApiException
+        assertThat(error.status).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(error.code).isEqualTo(code)
     }
 
     private fun assertBadPage(call: () -> Int) {
         assertThatThrownBy { call() }
-            .isInstanceOf(AuthRejectedException::class.java)
+            .isExactlyInstanceOf(InvalidPageException::class.java)
             .hasMessage("page must be zero or greater")
     }
 
     private fun assertBadSize(call: () -> Int) {
         assertThatThrownBy { call() }
-            .isInstanceOf(AuthRejectedException::class.java)
+            .isExactlyInstanceOf(InvalidPageSizeException::class.java)
             .hasMessage("size must be at least 1")
     }
 }

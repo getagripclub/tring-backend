@@ -15,7 +15,9 @@ data class StoredSocialAccount(
     val providerUserId: String,
     val createdAt: Instant,
     val updatedAt: Instant,
-)
+) {
+    override fun toString(): String = "StoredSocialAccount([redacted])"
+}
 
 @Repository
 class SocialAccountRepository(

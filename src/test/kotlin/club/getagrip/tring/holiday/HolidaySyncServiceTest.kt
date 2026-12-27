@@ -258,7 +258,7 @@ class HolidaySyncServiceTest {
         val result = service(api, repository, Clock.system(seoul)).syncYear(2026)
 
         assertThat(result.status).isEqualTo(HolidaySyncStatus.FAILED)
-        assertThat(result.error).contains("30")
+        assertThat(result.error).isEqualTo("KASI holiday API request failed")
         assertThat(api.calls).hasSize(1)
         assertThat(api.calls.single().operation).isEqualTo(KasiOperation.REST)
         assertThat(repository.replaced).isNull()
