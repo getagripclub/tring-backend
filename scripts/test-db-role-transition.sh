@@ -58,6 +58,9 @@ admin_sql <<'SQL'
 INSERT INTO app_user (id, created_at) VALUES
 ('11111111-1111-4111-8111-111111111111', now()),
 ('22222222-2222-4222-8222-222222222222', now());
+INSERT INTO refresh_token (id,user_id,token_hash,family_id,expires_at,created_at) VALUES
+('44444444-4444-4444-8444-444444444444','11111111-1111-4111-8111-111111111111',repeat('a',64),'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now()+interval '1 day',now()),
+('55555555-5555-4555-8555-555555555555','22222222-2222-4222-8222-222222222222',repeat('b',64),'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',now()+interval '1 day',now());
 INSERT INTO dday (id,user_id,name,name_format,target_date,created_at,updated_at)
 VALUES ('33333333-3333-4333-8333-333333333333','11111111-1111-4111-8111-111111111111','legacy fixture',0,'2028-01-01',now(),now());
 ALTER TABLE dday OWNER TO tring;
@@ -87,11 +90,18 @@ TRING_TEST_JWT="$jwt" TRING_TEST_PORT="$port" python3 - <<'PY'
 import base64, hashlib, hmac, json, os, time, urllib.error, urllib.request
 def enc(data):
     return base64.urlsafe_b64encode(data).rstrip(b'=')
-def token(subject):
-    signed = enc(b'{"alg":"HS256","typ":"JWT"}') + b'.' + enc(json.dumps({'sub':subject,'exp':int(time.time())+120}).encode())
+def token(subject, session=None):
+    claims={'sub':subject,'exp':int(time.time())+120}
+    if session is not None:
+        claims['sid']=session
+    signed = enc(b'{"alg":"HS256","typ":"JWT"}') + b'.' + enc(json.dumps(claims).encode())
     return (signed+b'.'+enc(hmac.new(os.environ['TRING_TEST_JWT'].encode(),signed,hashlib.sha256).digest())).decode()
-a=token('11111111-1111-4111-8111-111111111111')
-b=token('22222222-2222-4222-8222-222222222222')
+user_a='11111111-1111-4111-8111-111111111111'
+user_b='22222222-2222-4222-8222-222222222222'
+session_a='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+session_b='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+a=token(user_a,session_a)
+b=token(user_b,session_b)
 def request(method,path,tok,status,data=None):
     req=urllib.request.Request('http://127.0.0.1:'+os.environ['TRING_TEST_PORT']+path,
         data=json.dumps(data).encode() if data else None,
@@ -104,6 +114,9 @@ def request(method,path,tok,status,data=None):
     except urllib.error.HTTPError as e:
         assert e.code==status,(method,path,e.code,status)
 legacy='/ddays/33333333-3333-4333-8333-333333333333'
+# Keep the authentication boundary strict for legacy and mismatched session claims.
+request('GET',legacy,token(user_a),401)
+request('GET',legacy,token(user_a,session_b),401)
 assert request('GET',legacy,a,200)['name']=='legacy fixture'
 request('GET',legacy,b,404)
 created=request('POST','/ddays',a,201,{'name':'synthetic schedule','date':'2028-02-01'})
