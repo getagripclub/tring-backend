@@ -6,11 +6,14 @@ import org.springframework.http.HttpStatus
 internal const val DDAY_PAGE_SIZE_DEFAULT = 20
 internal const val DDAY_PAGE_SIZE_MAX = 100
 
-internal enum class DdaySortField {
-    DATE,
-    NAME,
-    CREATED_AT,
-    UPDATED_AT,
+internal enum class DdaySortField(
+    val apiName: String,
+    val column: String?,
+) {
+    DATE("date", "target_date"),
+    NAME("name", null),
+    CREATED_AT("createdAt", "created_at"),
+    UPDATED_AT("updatedAt", "updated_at"),
 }
 
 internal enum class SortDirection {
@@ -37,9 +40,11 @@ internal fun requirePageSize(size: Int): Int {
     return minOf(size, DDAY_PAGE_SIZE_MAX)
 }
 
+private val defaultOrder = listOf(DdayOrder(DdaySortField.DATE, SortDirection.ASC))
+
 internal fun parseDdaySort(raw: List<String>?): List<DdayOrder> {
     if (raw.isNullOrEmpty()) {
-        return listOf(DdayOrder(DdaySortField.DATE, SortDirection.ASC))
+        return defaultOrder
     }
     val orders = mutableListOf<DdayOrder>()
     val seen = mutableSetOf<DdaySortField>()
@@ -54,22 +59,11 @@ internal fun parseDdaySort(raw: List<String>?): List<DdayOrder> {
  * The returned text is safe to interpolate into ORDER BY.
  */
 internal fun ddayOrderBy(orders: List<DdayOrder>): String {
-    val applied = orders.ifEmpty { listOf(DdayOrder(DdaySortField.DATE, SortDirection.ASC)) }
+    val applied = orders.ifEmpty { defaultOrder }
     val columns =
         applied.joinToString(", ") { order ->
-            val column =
-                when (order.field) {
-                    DdaySortField.DATE -> "target_date"
-                    DdaySortField.NAME -> error("Name sorting requires plaintext in the application")
-                    DdaySortField.CREATED_AT -> "created_at"
-                    DdaySortField.UPDATED_AT -> "updated_at"
-                }
-            val direction =
-                when (order.direction) {
-                    SortDirection.ASC -> "ASC"
-                    SortDirection.DESC -> "DESC"
-                }
-            "$column $direction"
+            val column = checkNotNull(order.field.column) { "Name sorting requires plaintext in the application" }
+            "$column ${order.direction.name}"
         }
     return "$columns, id ASC"
 }
@@ -87,7 +81,7 @@ private fun parseOneSort(
         throw badRequest("sort is invalid")
     }
     val property = parts[0].trim()
-    val field = sortField(property) ?: throw badRequest(unknownSortField(property))
+    val field = DdaySortField.entries.firstOrNull { it.apiName == property } ?: throw badRequest("sort field is not allowed")
     val direction =
         if (parts.size == 1) {
             SortDirection.ASC
@@ -95,27 +89,10 @@ private fun parseOneSort(
             sortDirection(parts[1])
         }
     if (!seen.add(field)) {
-        throw badRequest("sort field ${sortProperty(field)} is duplicated")
+        throw badRequest("sort field ${field.apiName} is duplicated")
     }
     return DdayOrder(field, direction)
 }
-
-private fun sortField(property: String): DdaySortField? =
-    when (property) {
-        "date" -> DdaySortField.DATE
-        "name" -> DdaySortField.NAME
-        "createdAt" -> DdaySortField.CREATED_AT
-        "updatedAt" -> DdaySortField.UPDATED_AT
-        else -> null
-    }
-
-private fun sortProperty(field: DdaySortField): String =
-    when (field) {
-        DdaySortField.DATE -> "date"
-        DdaySortField.NAME -> "name"
-        DdaySortField.CREATED_AT -> "createdAt"
-        DdaySortField.UPDATED_AT -> "updatedAt"
-    }
 
 private fun sortDirection(raw: String): SortDirection {
     val token = raw.trim()
@@ -123,26 +100,11 @@ private fun sortDirection(raw: String): SortDirection {
         "asc" -> SortDirection.ASC
         "desc" -> SortDirection.DESC
         "" -> throw badRequest("sort is invalid")
-        else -> throw badRequest("sort direction $token is invalid")
+        else -> throw badRequest("sort direction is invalid")
     }
-}
-
-private fun unknownSortField(property: String): String {
-    val shown =
-        property
-            .trim()
-            .lineSequence()
-            .first()
-            .take(FIELD_MESSAGE_MAX)
-    if (shown.isEmpty() || shown != property.trim()) {
-        return "sort is invalid"
-    }
-    return "sort field $shown is not allowed"
 }
 
 private fun badRequest(message: String): AuthRejectedException = AuthRejectedException(HttpStatus.BAD_REQUEST, message)
-
-private const val FIELD_MESSAGE_MAX = 40
 
 /** PostgreSQL UUID ordering is unsigned byte order; UUID text has the same ordering.
  * Names use Unicode code-point order, independent of the database locale. */

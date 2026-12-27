@@ -184,19 +184,22 @@ class DdayPagingTest(
         val user = signIn()
         insert(user.id, uuid(1), "keep", "2026-05-05", 10, 10)
 
-        assertError(http.get("/ddays?sort=userId,asc", user.access), "sort field userId is not allowed")
-        assertError(http.get("/ddays?sort=id,asc", user.access), "sort field id is not allowed")
-        assertError(http.get("/ddays?sort=target_date,asc", user.access), "sort field target_date is not allowed")
-        assertError(http.get("/ddays?sort=Date,asc", user.access), "sort field Date is not allowed")
-        assertError(http.get("/ddays?sort=created_at,desc", user.access), "sort field created_at is not allowed")
-        assertError(http.get("/ddays?sort=date,sideways", user.access), "sort direction sideways is invalid")
+        assertError(http.get("/ddays?sort=userId,asc", user.access), "sort field is not allowed")
+        assertError(http.get("/ddays?sort=id,asc", user.access), "sort field is not allowed")
+        assertError(http.get("/ddays?sort=target_date,asc", user.access), "sort field is not allowed")
+        assertError(http.get("/ddays?sort=Date,asc", user.access), "sort field is not allowed")
+        assertError(http.get("/ddays?sort=created_at,desc", user.access), "sort field is not allowed")
+        assertError(http.get("/ddays?sort=date,sideways", user.access), "sort direction is invalid")
         assertError(http.get("/ddays?sort=date,asc,extra", user.access), "sort is invalid")
         assertError(http.get("/ddays?sort=", user.access), "sort is invalid")
         assertError(http.get("/ddays?sort=name,asc&sort=name,desc", user.access), "sort field name is duplicated")
         assertError(
             http.get("/ddays?sort=name;delete from dday,asc", user.access),
-            "sort field name;delete from dday is not allowed",
+            "sort field is not allowed",
         )
+        val privateMarker = "private-canary-9383"
+        assertError(http.get("/ddays?sort=$privateMarker,asc", user.access), "sort field is not allowed")
+        assertError(http.get("/ddays?sort=date,$privateMarker", user.access), "sort direction is invalid")
         assertError(http.get("/ddays?page=-1", user.access), "page must be zero or greater")
         assertError(http.get("/ddays?page=-1&size=10&sort=date,asc", user.access), "page must be zero or greater")
         assertError(http.get("/ddays?size=0", user.access), "size must be at least 1")

@@ -36,6 +36,7 @@ class DdayZoneTest(
 
     @BeforeEach
     fun clear() {
+        calendar.stepOnRead = false
         calendar.current = BEFORE_MIDNIGHT
         jdbc.sql("DELETE FROM dday").update()
         jdbc.sql("DELETE FROM refresh_token").update()
@@ -103,6 +104,25 @@ class DdayZoneTest(
         assertOffset(scheduled.path("createdAt").asString())
     }
 
+    @Test
+    fun `one list or calendar response uses the same day even at midnight`() {
+        val subject = UUID.randomUUID().toString()
+        val session = http.post("/auth/oauth/google", oauthLoginJson(subject))
+        val access = mapper.readTree(session.body).path("accessToken").asString()
+        repeat(2) { index ->
+            assertThat(http.post("/ddays", """{"name":"Item $index","date":"2026-11-30"}""", access).status).isEqualTo(201)
+        }
+        for (path in listOf("/ddays", "/ddays?sort=name,asc", "/schedules?year=2026&month=11")) {
+            calendar.current = BEFORE_MIDNIGHT
+            calendar.stepOnRead = true
+            val result = http.get(path, access)
+            assertThat(result.status).isEqualTo(200)
+            val items = mapper.readTree(result.body).path(if (path.startsWith("/schedules")) "ddays" else "content")
+            assertThat(items.size()).isEqualTo(2)
+            assertThat((0 until items.size()).map { items.get(it).path("days").asLong() }).containsExactly(1L, 1L)
+        }
+    }
+
     private fun assertOffset(text: String): Instant {
         assertThat(text).matches("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+09:00""")
         return Instant.parse(text)
@@ -127,10 +147,11 @@ class SeoulClock(
 ) : Clock() {
     private val zone: ZoneId = ZoneId.of("Asia/Seoul")
     var current: Instant = initial
+    var stepOnRead = false
 
     override fun getZone(): ZoneId = zone
 
     override fun withZone(zone: ZoneId): Clock = this
 
-    override fun instant(): Instant = current
+    override fun instant(): Instant = current.also { if (stepOnRead) current = current.plusSeconds(1) }
 }

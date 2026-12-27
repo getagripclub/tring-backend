@@ -8,6 +8,7 @@ import club.getagrip.tring.time.StorageClock
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
@@ -39,10 +40,10 @@ class DdayService(
                 updatedAt = now,
             )
         ddays.insert(dday)
-        return dday.toApiResponse(calendar, name)
+        return dday.toApiResponse(LocalDate.now(calendar), name)
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun list(
         page: Int,
         size: Int,
@@ -53,6 +54,7 @@ class DdayService(
         val orders = parseDdaySort(sort)
         val userId = currentUserId()
         val offset = index.toLong() * pageSize.toLong()
+        val today = LocalDate.now(calendar)
         val (total, content) =
             if (orders.any { it.field == DdaySortField.NAME }) {
                 // Sort the complete bounded owned set BEFORE pagination. Never sort ciphertext.
@@ -60,11 +62,11 @@ class DdayService(
                 if (candidates.size > NAME_SORT_MAX) {
                     throw AuthRejectedException(HttpStatus.UNPROCESSABLE_CONTENT, "Too many D-Days for name sorting; use date sorting")
                 }
-                val sorted = candidates.map(::toResponse).sortedWith(ddayResponseComparator(orders))
+                val sorted = candidates.map { toResponse(it, today) }.sortedWith(ddayResponseComparator(orders))
                 val from = offset.coerceAtMost(sorted.size.toLong()).toInt()
                 candidates.size.toLong() to sorted.subList(from, minOf(from + pageSize, sorted.size))
             } else {
-                ddays.countOwned(userId) to ddays.listOwned(userId, orders, pageSize, offset).map(::toResponse)
+                ddays.countOwned(userId) to ddays.listOwned(userId, orders, pageSize, offset).map { toResponse(it, today) }
             }
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(
@@ -82,10 +84,13 @@ class DdayService(
         userId: UUID,
         start: LocalDate,
         end: LocalDate,
-    ): List<DdayResponse> = ddays.listOwnedBetween(userId, start, end).map(::toResponse)
+    ): List<DdayResponse> {
+        val today = LocalDate.now(calendar)
+        return ddays.listOwnedBetween(userId, start, end).map { toResponse(it, today) }
+    }
 
     @Transactional(readOnly = true)
-    fun get(id: UUID): DdayResponse = toResponse(ddays.findOwned(id, currentUserId()) ?: throw notFound())
+    fun get(id: UUID): DdayResponse = toResponse(ddays.findOwned(id, currentUserId()) ?: throw notFound(), LocalDate.now(calendar))
 
     @Transactional
     fun update(
@@ -105,7 +110,7 @@ class DdayService(
         if (!ddays.update(updated)) {
             throw notFound()
         }
-        return updated.toApiResponse(calendar, name)
+        return updated.toApiResponse(LocalDate.now(calendar), name)
     }
 
     @Transactional
@@ -115,14 +120,17 @@ class DdayService(
         }
     }
 
-    private fun toResponse(dday: StoredDday): DdayResponse {
+    private fun toResponse(
+        dday: StoredDday,
+        today: LocalDate,
+    ): DdayResponse {
         val name =
             when (dday.nameFormat) {
                 DdayNameCrypto.LEGACY -> dday.name
                 DdayNameCrypto.ENCRYPTED -> crypto.decrypt(dday.userId, dday.id, dday.name)
                 else -> throw DdayCryptoException()
             }
-        return dday.toApiResponse(calendar, name)
+        return dday.toApiResponse(today, name)
     }
 
     private fun currentUserId(): UUID = authService.currentUser().id
