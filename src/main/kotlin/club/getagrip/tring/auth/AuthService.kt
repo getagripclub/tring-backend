@@ -38,14 +38,15 @@ class AuthService(
         return checkNotNull(
             transactions.execute {
                 val user = findOrCreate(provider, subject, identity, request.name, now)
+                val sessionId = UUID.randomUUID()
                 val refresh =
                     refreshTokens.insert(
                         userId = user.id,
-                        familyId = UUID.randomUUID(),
+                        familyId = sessionId,
                         expiresAt = now.plus(properties.refreshTtl),
                         createdAt = now,
                     )
-                tokenResponse(user, refresh)
+                tokenResponse(user, sessionId, refresh)
             },
         ) { "oauth login transaction returned null" }
     }
@@ -67,7 +68,7 @@ class AuthService(
                     expiresAt = now.plus(properties.refreshTtl),
                     createdAt = now,
                 )
-            return tokenResponse(user, issued)
+            return tokenResponse(user, existing.familyId, issued)
         }
         val existing = refreshTokens.findByHash(hash)
         if (existing?.revokedAt != null) {
@@ -81,7 +82,17 @@ class AuthService(
 
     @Transactional
     fun logout(rawRefreshToken: String) {
-        refreshTokens.deleteByHash(TokenHasher.sha256(rawRefreshToken))
+        val presented = refreshTokens.findByHash(TokenHasher.sha256(rawRefreshToken)) ?: return
+        // Serialize with rotation/replay, so logout cannot miss a newly inserted descendant.
+        users.lockById(presented.userId) ?: return
+        refreshTokens.revokeFamily(presented.familyId, clock.instant())
+    }
+
+    fun authenticate(rawAccessToken: String): UUID? {
+        val identity = accessTokens.verify(rawAccessToken) ?: return null
+        return identity.userId.takeIf {
+            refreshTokens.hasActiveSession(it, identity.sessionId, clock.instant())
+        }
     }
 
     @Transactional(readOnly = true)
@@ -180,10 +191,11 @@ class AuthService(
 
     private fun tokenResponse(
         user: StoredUser,
+        sessionId: UUID,
         refreshToken: String,
     ): TokenResponse =
         TokenResponse(
-            accessToken = accessTokens.issue(user.id),
+            accessToken = accessTokens.issue(user.id, sessionId),
             refreshToken = refreshToken,
             tokenType = "Bearer",
             expiresIn = properties.accessTtl.toSeconds(),

@@ -10,6 +10,11 @@ import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.SecretKey
 
+data class AccessTokenIdentity(
+    val userId: UUID,
+    val sessionId: UUID,
+)
+
 class AccessTokens(
     private val key: SecretKey,
     private val ttl: Duration,
@@ -19,12 +24,16 @@ class AccessTokens(
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private val decoder = Base64.getUrlDecoder()
 
-    fun issue(userId: UUID): String {
+    fun issue(
+        userId: UUID,
+        sessionId: UUID,
+    ): String {
         val now = clock.instant()
         val header = encode(mapper.writeValueAsBytes(JwtHeader()))
         val claims =
             JwtClaims(
                 sub = userId.toString(),
+                sid = sessionId.toString(),
                 iat = now.epochSecond,
                 exp = now.plus(ttl).epochSecond,
                 jti = UUID.randomUUID().toString(),
@@ -35,7 +44,7 @@ class AccessTokens(
         return "$signingInput.$signature"
     }
 
-    fun verify(token: String): UUID? {
+    fun verify(token: String): AccessTokenIdentity? {
         if (token.length > MAX_TOKEN_LENGTH) {
             return null
         }
@@ -55,12 +64,13 @@ class AccessTokens(
         }
         val claims = read(decode(parts[1]) ?: return null, JwtClaims::class.java) ?: return null
         val subject = claims.sub ?: return null
+        val sessionId = claims.sid ?: return null
         val expiresAt = claims.exp ?: return null
         if (clock.instant().epochSecond >= expiresAt) {
             return null
         }
         return try {
-            UUID.fromString(subject)
+            AccessTokenIdentity(UUID.fromString(subject), UUID.fromString(sessionId))
         } catch (_: IllegalArgumentException) {
             null
         }
@@ -98,6 +108,7 @@ class AccessTokens(
 
     private data class JwtClaims(
         val sub: String? = null,
+        val sid: String? = null,
         val iat: Long? = null,
         val exp: Long? = null,
         val jti: String? = null,

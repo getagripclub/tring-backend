@@ -72,10 +72,10 @@ class SecurityConfig {
     @Order(3)
     fun securityFilterChain(
         http: HttpSecurity,
-        accessTokens: AccessTokens,
+        authService: AuthService,
         apiDocs: ApiDocsCredentials,
     ): SecurityFilterChain {
-        val filter = AccessTokenFilter(accessTokens)
+        val filter = AccessTokenFilter(authService)
         http {
             csrf { disable() }
             logout { disable() }
@@ -113,7 +113,7 @@ class SecurityConfig {
 }
 
 private class AccessTokenFilter(
-    private val accessTokens: AccessTokens,
+    private val authService: AuthService,
 ) : OncePerRequestFilter() {
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -122,7 +122,7 @@ private class AccessTokenFilter(
     ) {
         val bearer = bearerToken(request.getHeader("Authorization"))
         if (bearer != null) {
-            val userId = accessTokens.verify(bearer)
+            val userId = authService.authenticate(bearer)
             if (userId != null) {
                 val authentication =
                     UsernamePasswordAuthenticationToken(
