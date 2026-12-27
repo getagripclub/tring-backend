@@ -9,3 +9,9 @@ detects NoActiveChildAfterReuse
 only same-token race
 - /\ activeChildren' = {}
 + /\ UNCHANGED activeChildren
+
+mutation logout misses the active descendant
+detects NoActiveChildAfterLogout
+only same-token race
+- /\ activeChildren' = activeChildren \ activeChildren
++ /\ UNCHANGED activeChildren

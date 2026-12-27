@@ -27,6 +27,7 @@ import javax.sql.DataSource
 class AuthEndpointTest(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val dataSource: DataSource,
+    @Autowired private val accessTokens: AccessTokens,
 ) {
     @field:LocalServerPort
     var port: Int = 0
@@ -223,7 +224,7 @@ class AuthEndpointTest(
         assertThat(reused.status).isEqualTo(401)
         assertThat(reused.body).contains("Refresh token is invalid")
         assertThat(http.post("/auth/refresh", token(next.refresh)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", next.access).status).isEqualTo(200)
+        assertThat(http.get("/users/me", next.access).status).isEqualTo(401)
 
         val otherFamily = open(http.post("/auth/refresh", token(second.refresh)))
         assertThat(http.get("/users/me", otherFamily.access).status).isEqualTo(200)
@@ -403,22 +404,84 @@ class AuthEndpointTest(
     }
 
     @Test
-    fun `logout deletes the refresh token and does not blacklist the access token`() {
+    fun `logout revokes only the session even when a rotated predecessor is presented`() {
         val subject = "user-${UUID.randomUUID()}"
         val first = session("naver", subject)
         val second = session("naver", subject)
 
+        val successor = open(http.post("/auth/refresh", token(first.refresh)))
         val loggedOut = http.post("/auth/logout", token(first.refresh))
         assertThat(loggedOut.status).isEqualTo(204)
         assertThat(loggedOut.body).isEmpty()
         assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", first.access).status).isEqualTo(200)
+        assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
+        assertThat(http.get("/users/me", successor.access).status).isEqualTo(401)
+        assertThat(http.post("/auth/refresh", token(successor.refresh)).status).isEqualTo(401)
         assertThat(http.post("/auth/logout", token(first.refresh)).status).isEqualTo(204)
         assertThat(http.post("/auth/logout", """{"refreshToken":"not-a-stored-token"}""").status).isEqualTo(204)
 
         val stillThere = open(http.post("/auth/refresh", token(second.refresh)))
         assertThat(http.get("/users/me", stillThere.access).status).isEqualTo(200)
         assertThat(http.post("/auth/logout", """{"refreshToken":""}""").status).isEqualTo(400)
+    }
+
+    @Test
+    fun `a signed token must match an active session owned by its subject`() {
+        val first = session()
+        val second = session()
+        val secondSession =
+            jdbc
+                .sql("SELECT family_id FROM refresh_token WHERE user_id = :id")
+                .param("id", UUID.fromString(second.userId))
+                .query(UUID::class.java)
+                .single()
+        val userId = UUID.fromString(first.userId)
+        assertThat(http.get("/users/me", accessTokens.issue(userId, UUID.randomUUID())).status).isEqualTo(401)
+        assertThat(http.get("/users/me", accessTokens.issue(userId, secondSession)).status).isEqualTo(401)
+        assertThat(http.get("/users/me", first.access).status).isEqualTo(200)
+    }
+
+    @Test
+    fun `expired login session rejects an otherwise valid access token`() {
+        val first = session()
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE user_id = :id")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("id", UUID.fromString(first.userId))
+            .update()
+        assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
+        assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `rotation racing logout cannot leave a descendant usable`() {
+        val subject = "logout-race-${UUID.randomUUID()}"
+        val first = session(subject = subject)
+        val other = session(subject = subject)
+        val start = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { pool ->
+            val rotating =
+                pool.submit<HttpResult> {
+                    start.await(5, TimeUnit.SECONDS)
+                    http.post("/auth/refresh", token(first.refresh))
+                }
+            val logout =
+                pool.submit<HttpResult> {
+                    start.await(5, TimeUnit.SECONDS)
+                    http.post("/auth/logout", token(first.refresh))
+                }
+            assertThat(logout.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
+            val result = rotating.get(15, TimeUnit.SECONDS)
+            assertThat(result.status).isIn(200, 401)
+            if (result.status == 200) {
+                val successor = open(result)
+                assertThat(http.get("/users/me", successor.access).status).isEqualTo(401)
+                assertThat(http.post("/auth/refresh", token(successor.refresh)).status).isEqualTo(401)
+            }
+            assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
+            assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+            assertThat(http.get("/users/me", other.access).status).isEqualTo(200)
+        }
     }
 
     @Test
