@@ -221,7 +221,8 @@ class ScheduleEndpointTest(
 
         val missing = http.get("/schedules?year=2026&month=12")
         assertThat(missing.status).isEqualTo(401)
-        assertThat(missing.body).isEqualTo("""{"error":"Authentication is required"}""")
+        assertThat(mapper.readTree(missing.body).path("error").asString()).isEqualTo("Authentication is required")
+        assertThat(mapper.readTree(missing.body).path("code").asString()).isEqualTo("AUTHENTICATION_REQUIRED")
         assertThat(http.get("/schedules").status).isEqualTo(401)
         assertThat(http.get("/schedules?year=2026&month=12", "not-a-jwt").status).isEqualTo(401)
 

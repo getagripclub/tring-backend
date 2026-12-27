@@ -97,7 +97,7 @@ class KasiHolidayClient(
             }
         }
         return KasiApiException(
-            "KASI holiday API HTTP $status: ${trimmed.take(300)}",
+            "KASI holiday API HTTP $status",
             retryable = status in 500..599,
         )
     }

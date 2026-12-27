@@ -66,10 +66,6 @@ data class HolidayYearSync(
     val error: String? = null,
 )
 
-class HolidaySyncDisabledException(
-    message: String,
-) : RuntimeException(message)
-
 internal fun KoreanHoliday.observedOn(): LocalDate = LocalDate.parse(locdate.toString(), DateTimeFormatter.BASIC_ISO_DATE)
 
 /**

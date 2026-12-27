@@ -25,7 +25,7 @@ class HolidaySyncScheduler(
                 alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
             }
         } catch (ex: Exception) {
-            log.error("Korean holiday sync failed", ex)
+            log.error("Korean holiday sync failed ({})", ex.javaClass.simpleName)
             alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
         }
     }

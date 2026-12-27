@@ -8,7 +8,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
-import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -39,6 +38,7 @@ class AuthController(
             ApiResponse(responseCode = "200", description = "Session started. A new user is created on the first login."),
             ApiResponse(responseCode = "400", description = "Unsupported provider or invalid body."),
             ApiResponse(responseCode = "401", description = "Provider token is invalid."),
+            ApiResponse(responseCode = "409", description = "Concurrent registration already succeeded; sign in again."),
             ApiResponse(
                 responseCode = "503",
                 description = "Provider is not configured, or the provider could not be reached.",
@@ -55,7 +55,7 @@ class AuthController(
     ): TokenResponse {
         val resolved =
             OAuthProvider.fromPath(provider)
-                ?: throw AuthRejectedException(HttpStatus.BAD_REQUEST, "Unsupported OAuth provider")
+                ?: throw UnsupportedOAuthProviderException()
         return authService.loginWithProvider(resolved, request)
     }
 

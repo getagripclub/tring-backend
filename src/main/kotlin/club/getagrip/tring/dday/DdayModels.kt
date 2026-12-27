@@ -77,19 +77,27 @@ class DdayNameValidator : ConstraintValidator<DdayName, String> {
         value: String?,
         context: ConstraintValidatorContext,
     ): Boolean {
-        val message = ddayNameError(value) ?: return true
+        val violation = ddayNameError(value) ?: return true
         context.disableDefaultConstraintViolation()
-        context.buildConstraintViolationWithTemplate(message).addConstraintViolation()
+        context.buildConstraintViolationWithTemplate(violation.message).addConstraintViolation()
         return false
     }
 }
 
-internal fun ddayNameError(raw: String?): String? {
+internal enum class DdayNameViolation(
+    val message: String,
+) {
+    REQUIRED("is required"),
+    TOO_LONG("must be at most $DDAY_NAME_MAX characters"),
+    INVALID("is invalid"),
+}
+
+internal fun ddayNameError(raw: String?): DdayNameViolation? {
     val trimmed = raw?.trim().orEmpty()
     return when {
-        trimmed.isEmpty() -> "is required"
-        trimmed.length > DDAY_NAME_MAX -> "must be at most $DDAY_NAME_MAX characters"
-        '\u0000' in trimmed || !Charsets.UTF_8.newEncoder().canEncode(trimmed) -> "is invalid"
+        trimmed.isEmpty() -> DdayNameViolation.REQUIRED
+        trimmed.length > DDAY_NAME_MAX -> DdayNameViolation.TOO_LONG
+        '\u0000' in trimmed || !Charsets.UTF_8.newEncoder().canEncode(trimmed) -> DdayNameViolation.INVALID
         else -> null
     }
 }

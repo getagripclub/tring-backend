@@ -132,7 +132,7 @@ class HolidaySyncEndpointTest(
         kasi.response = { _, year, month, pageNo ->
             check(month == null && pageNo == 1)
             if (year == 2027) {
-                throw KasiApiException("KASI holiday API request failed", retryable = true)
+                throw KasiApiException("private-upstream-marker", retryable = true)
             }
             holidayJson(year)
         }
@@ -141,7 +141,8 @@ class HolidaySyncEndpointTest(
         assertThat(synced.status).isEqualTo(200)
         val years = mapper.readTree(synced.body).path("years")
         assertThat(years.texts { it.path("status").asString() }).containsExactly("updated", "failed", "updated")
-        assertThat(years.get(1).path("error").asString()).contains("request failed")
+        assertThat(years.get(1).path("error").asString()).isEqualTo("KASI holiday API request failed")
+        assertThat(synced.body).doesNotContain("private-upstream-marker")
 
         assertThat(
             mapper
@@ -381,6 +382,6 @@ class AdminSyncDisabledTest {
                     incoming.statusCode.value() to (incoming.bodyTo(String::class.java) ?: "")
                 }
         assertThat(response.first).isEqualTo(503)
-        assertThat(response.second).contains("DATA_GO_KR_SERVICE_KEY")
+        assertThat(response.second).contains("Holiday sync is disabled").doesNotContain("DATA_GO_KR_SERVICE_KEY")
     }
 }

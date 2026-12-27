@@ -6,7 +6,9 @@ data class OAuthIdentity(
     val providerUserId: String,
     val email: String?,
     val nickname: String?,
-)
+) {
+    override fun toString(): String = "OAuthIdentity([redacted])"
+}
 
 class OAuthTokenRejectedException : RuntimeException("OAuth token is invalid")
 

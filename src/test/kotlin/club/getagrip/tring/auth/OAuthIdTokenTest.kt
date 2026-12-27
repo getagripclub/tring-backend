@@ -162,6 +162,35 @@ class OAuthIdTokenTest {
         server.verify()
     }
 
+    @Test
+    fun `unknown key ids share refresh budget while rotated keys become available`() {
+        val mutable =
+            object : Clock() {
+                var now = clock.instant()
+
+                override fun getZone() = ZoneOffset.UTC
+
+                override fun withZone(zone: java.time.ZoneId) = this
+
+                override fun instant() = now
+            }
+        val next = RSAKeyGenerator(2048).keyID("next-key").generate()
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val source = HttpJwksKeySource(builder.build(), mutable)
+        val url = "https://www.googleapis.com/oauth2/v3/certs"
+        server.expect(requestTo(url)).andRespond(withSuccess(JWKSet(key.toPublicJWK()).toString(), MediaType.APPLICATION_JSON))
+        server.expect(requestTo(url)).andRespond(withSuccess(JWKSet(next.toPublicJWK()).toString(), MediaType.APPLICATION_JSON))
+        assertThat(source.rsaKey(OAuthProvider.GOOGLE, KID, false)).isNotNull
+        repeat(100) { index ->
+            assertThat(source.rsaKey(OAuthProvider.GOOGLE, "missing-$index", true)).isNull()
+        }
+        mutable.now = mutable.now.plusSeconds(61)
+        assertThat(source.rsaKey(OAuthProvider.GOOGLE, "next-key", true)).isNotNull
+        assertThat(source.rsaKey(OAuthProvider.GOOGLE, "unknown", true)).isNull()
+        server.verify()
+    }
+
     private fun sign(
         issuer: String = "https://accounts.google.com",
         audience: List<String> = listOf("test-google-client"),

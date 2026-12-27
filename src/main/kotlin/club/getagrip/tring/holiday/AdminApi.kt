@@ -1,5 +1,7 @@
 package club.getagrip.tring.holiday
 
+import club.getagrip.tring.error.ApiError
+import club.getagrip.tring.error.writeApiError
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -7,6 +9,10 @@ import org.slf4j.LoggerFactory
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.http.HttpStatus
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
 import java.nio.charset.StandardCharsets
@@ -44,12 +50,9 @@ object AdminTokens {
     private fun sha256(value: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
 }
 
-@Component
-class AdminApiFilter(
+internal class AdminApiFilter(
     private val properties: AdminProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean = !request.requestURI.startsWith("/admin/")
-
     override fun doFilterInternal(
         request: HttpServletRequest,
         response: HttpServletResponse,
@@ -57,26 +60,18 @@ class AdminApiFilter(
     ) {
         val expected = properties.token.trim()
         if (expected.isEmpty()) {
-            write(response, HttpServletResponse.SC_NOT_FOUND, "Admin API is disabled")
+            response.writeApiError(HttpStatus.NOT_FOUND, ApiError("NOT_FOUND", "Admin API is disabled"))
             return
         }
         val presented = AdminTokens.bearerToken(request.getHeader("Authorization"))
         if (!AdminTokens.matches(expected, presented)) {
-            write(response, HttpServletResponse.SC_UNAUTHORIZED, "Admin token is missing or invalid")
+            response.writeApiError(HttpStatus.UNAUTHORIZED, ApiError("AUTHENTICATION_REQUIRED", "Admin token is missing or invalid"))
             return
         }
+        val context = SecurityContextHolder.createEmptyContext()
+        context.authentication = UsernamePasswordAuthenticationToken("admin-api", null, listOf(SimpleGrantedAuthority("ROLE_ADMIN")))
+        SecurityContextHolder.setContext(context)
         filterChain.doFilter(request, response)
-    }
-
-    private fun write(
-        response: HttpServletResponse,
-        status: Int,
-        message: String,
-    ) {
-        response.status = status
-        response.characterEncoding = StandardCharsets.UTF_8.name()
-        response.contentType = "application/json"
-        response.writer.write("""{"error":"$message"}""")
     }
 }
 

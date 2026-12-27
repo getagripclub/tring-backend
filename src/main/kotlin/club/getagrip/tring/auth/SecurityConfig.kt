@@ -1,5 +1,7 @@
 package club.getagrip.tring.auth
 
+import club.getagrip.tring.holiday.AdminApiFilter
+import club.getagrip.tring.holiday.AdminProperties
 import club.getagrip.tring.time.StorageClock
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
@@ -17,6 +19,7 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.access.intercept.AuthorizationFilter
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
 import org.springframework.web.filter.OncePerRequestFilter
 
@@ -44,6 +47,29 @@ class SecurityConfig {
 
     @Bean
     @Order(2)
+    fun adminSecurityFilterChain(
+        http: HttpSecurity,
+        properties: AdminProperties,
+    ): SecurityFilterChain {
+        // Spring Security matches the application-relative path and authenticates admin credentials
+        // in its own chain; a user JWT cannot grant administrative access.
+        http.securityMatcher("/admin", "/admin/**")
+        http {
+            csrf { disable() }
+            logout { disable() }
+            sessionManagement { sessionCreationPolicy = SessionCreationPolicy.STATELESS }
+            authorizeHttpRequests { authorize(anyRequest, hasRole("ADMIN")) }
+            exceptionHandling {
+                authenticationEntryPoint = JsonSecurityErrors.unauthorized
+                accessDeniedHandler = JsonSecurityErrors.forbidden
+            }
+            addFilterBefore<AuthorizationFilter>(AdminApiFilter(properties))
+        }
+        return http.build()
+    }
+
+    @Bean
+    @Order(3)
     fun securityFilterChain(
         http: HttpSecurity,
         accessTokens: AccessTokens,
@@ -70,7 +96,6 @@ class SecurityConfig {
                 authorize("/actuator/health/**", permitAll)
                 authorize("/holidays", permitAll)
                 authorize("/holidays/**", permitAll)
-                authorize("/admin/**", permitAll)
                 authorize("/auth/**", permitAll)
                 if (!apiDocs.active) {
                     for (pattern in ApiDocs.securityMatchers) {

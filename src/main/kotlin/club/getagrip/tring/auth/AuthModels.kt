@@ -33,20 +33,26 @@ data class OAuthLoginRequest(
         nullable = true,
     )
     val name: String? = null,
-)
+) {
+    override fun toString(): String = "OAuthLoginRequest([redacted])"
+}
 
 data class RefreshTokenRequest(
     @field:NotBlank(message = "is required")
     @field:Size(max = 512, message = "is invalid")
     val refreshToken: String = "",
-)
+) {
+    override fun toString(): String = "RefreshTokenRequest([redacted])"
+}
 
 data class UserResponse(
     val id: UUID,
     val email: String?,
     val nickname: String?,
     val createdAt: Instant,
-)
+) {
+    override fun toString(): String = "UserResponse([redacted])"
+}
 
 data class TokenResponse(
     val accessToken: String,
@@ -54,4 +60,6 @@ data class TokenResponse(
     val tokenType: String,
     val expiresIn: Long,
     val user: UserResponse,
-)
+) {
+    override fun toString(): String = "TokenResponse([redacted])"
+}

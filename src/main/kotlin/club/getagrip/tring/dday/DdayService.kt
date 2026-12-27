@@ -1,12 +1,10 @@
 package club.getagrip.tring.dday
 
-import club.getagrip.tring.auth.AuthRejectedException
 import club.getagrip.tring.auth.AuthService
 import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
 import club.getagrip.tring.time.StorageClock
 import org.springframework.beans.factory.annotation.Qualifier
-import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -60,7 +58,7 @@ class DdayService(
                 // Sort the complete bounded owned set BEFORE pagination. Never sort ciphertext.
                 val candidates = ddays.listOwned(userId, emptyList(), NAME_SORT_MAX + 1, 0)
                 if (candidates.size > NAME_SORT_MAX) {
-                    throw AuthRejectedException(HttpStatus.UNPROCESSABLE_CONTENT, "Too many D-Days for name sorting; use date sorting")
+                    throw DdayNameSortLimitException()
                 }
                 val sorted = candidates.map { toResponse(it, today) }.sortedWith(ddayResponseComparator(orders))
                 val from = offset.coerceAtMost(sorted.size.toLong()).toInt()
@@ -90,7 +88,8 @@ class DdayService(
     }
 
     @Transactional(readOnly = true)
-    fun get(id: UUID): DdayResponse = toResponse(ddays.findOwned(id, currentUserId()) ?: throw notFound(), LocalDate.now(calendar))
+    fun get(id: UUID): DdayResponse =
+        toResponse(ddays.findOwned(id, currentUserId()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
 
     @Transactional
     fun update(
@@ -98,7 +97,7 @@ class DdayService(
         request: DdayWriteRequest,
     ): DdayResponse {
         val userId = currentUserId()
-        val existing = ddays.findOwned(id, userId) ?: throw notFound()
+        val existing = ddays.findOwned(id, userId) ?: throw DdayNotFoundException()
         val name = requireName(request.name)
         val updated =
             existing.copy(
@@ -108,7 +107,7 @@ class DdayService(
                 updatedAt = currentTime(),
             )
         if (!ddays.update(updated)) {
-            throw notFound()
+            throw DdayNotFoundException()
         }
         return updated.toApiResponse(LocalDate.now(calendar), name)
     }
@@ -116,7 +115,7 @@ class DdayService(
     @Transactional
     fun delete(id: UUID) {
         if (!ddays.deleteOwned(id, currentUserId())) {
-            throw notFound()
+            throw DdayNotFoundException()
         }
     }
 
@@ -138,19 +137,16 @@ class DdayService(
     private fun currentTime(): Instant = clock.instant()
 
     private fun requireName(raw: String?): String {
-        val message = ddayNameError(raw)
-        if (message != null) {
-            throw AuthRejectedException(HttpStatus.BAD_REQUEST, "name $message")
+        val violation = ddayNameError(raw)
+        if (violation != null) {
+            throw InvalidDdayNameException(violation)
         }
         return checkNotNull(raw).trim()
     }
 
-    private fun requireDate(date: LocalDate?): LocalDate = date ?: throw AuthRejectedException(HttpStatus.BAD_REQUEST, "date is required")
-
-    private fun notFound(): AuthRejectedException = AuthRejectedException(HttpStatus.NOT_FOUND, NOT_FOUND)
+    private fun requireDate(date: LocalDate?): LocalDate = date ?: throw DdayDateRequiredException()
 
     private companion object {
         const val NAME_SORT_MAX = 10_000
-        const val NOT_FOUND = "D-Day was not found"
     }
 }

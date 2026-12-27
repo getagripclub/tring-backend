@@ -14,20 +14,31 @@ data class StoredUser(
     val email: String?,
     val nickname: String?,
     val createdAt: Instant,
-)
+) {
+    override fun toString(): String = "StoredUser([redacted])"
+}
 
 @Repository
 class UserRepository(
     private val jdbc: JdbcClient,
     private val instants: StoredInstants,
 ) {
-    fun findById(id: UUID): StoredUser? =
+    fun findById(id: UUID): StoredUser? = find(id, lock = false)
+
+    // Serialize refresh rotation and family revocation per account, without blocking FK key-share locks.
+    fun lockById(id: UUID): StoredUser? = find(id, lock = true)
+
+    private fun find(
+        id: UUID,
+        lock: Boolean,
+    ): StoredUser? =
         jdbc
             .sql(
                 """
                 SELECT id, email, nickname, created_at
                 FROM app_user
                 WHERE id = :id
+                ${if (lock) "FOR NO KEY UPDATE" else ""}
                 """.trimIndent(),
             ).param("id", id)
             .query { rs, _ -> rs.toUser() }

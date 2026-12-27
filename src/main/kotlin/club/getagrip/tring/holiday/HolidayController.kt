@@ -6,15 +6,10 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
-import org.springframework.http.HttpStatus
-import org.springframework.http.ResponseEntity
-import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
-import org.springframework.web.bind.annotation.RestControllerAdvice
-import org.springframework.web.server.ResponseStatusException
 import java.time.LocalDate
 
 data class HolidayResponse(
@@ -51,7 +46,7 @@ class HolidayController(
     ): List<HolidayResponse> {
         validateYear(year)
         if (month != null && month !in 1..12) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "month must be between 1 and 12")
+            throw InvalidCalendarPeriodException(listOf(CalendarPeriodProblem.MONTH_OUT_OF_RANGE))
         }
         return queries.listPublicHolidays(year, month).map { it.toResponse() }
     }
@@ -77,10 +72,7 @@ class HolidayController(
 
     private fun validateYear(year: Int) {
         if (year !in HOLIDAY_YEAR_MIN..HOLIDAY_YEAR_MAX) {
-            throw ResponseStatusException(
-                HttpStatus.BAD_REQUEST,
-                "year must be between $HOLIDAY_YEAR_MIN and $HOLIDAY_YEAR_MAX",
-            )
+            throw InvalidCalendarPeriodException(listOf(CalendarPeriodProblem.YEAR_OUT_OF_RANGE))
         }
     }
 }
@@ -99,18 +91,3 @@ private fun KoreanHoliday.toResponse(): HolidayResponse =
         name = dateName,
         isHoliday = isHoliday,
     )
-
-@RestControllerAdvice
-class HolidayExceptionHandler {
-    @ExceptionHandler(HolidaySyncDisabledException::class)
-    fun disabled(ex: HolidaySyncDisabledException): ResponseEntity<Map<String, String>> =
-        ResponseEntity
-            .status(HttpStatus.SERVICE_UNAVAILABLE)
-            .body(mapOf("error" to (ex.message ?: "Holiday sync is disabled")))
-
-    @ExceptionHandler(KasiApiException::class)
-    fun kasi(ex: KasiApiException): ResponseEntity<Map<String, String>> =
-        ResponseEntity
-            .status(HttpStatus.BAD_GATEWAY)
-            .body(mapOf("error" to (ex.message ?: "KASI holiday API request failed")))
-}

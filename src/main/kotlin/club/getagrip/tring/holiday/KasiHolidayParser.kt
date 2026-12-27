@@ -3,6 +3,8 @@ package club.getagrip.tring.holiday
 import org.springframework.stereotype.Component
 import org.w3c.dom.Document
 import org.xml.sax.InputSource
+import org.xml.sax.SAXParseException
+import org.xml.sax.helpers.DefaultHandler
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -38,19 +40,12 @@ class KasiHolidayParser(
         }
         val header = root.path("response").path("header")
         val resultCode = header.path("resultCode").asString("")
-        val resultMsg = header.path("resultMsg").asString("")
         if (resultCode == "03") {
             return KasiHolidayPage(emptyList(), pageNo = 1, numOfRows = 0, totalCount = 0)
         }
         if (resultCode != "00") {
-            val detail = resultMsg.ifBlank { "unexpected response" }
-            val message =
-                if (resultCode.isBlank()) {
-                    "KASI response is missing resultCode: $detail"
-                } else {
-                    "KASI API error $resultCode: $detail"
-                }
-            throw KasiApiException(message)
+            if (resultCode.isBlank()) throw KasiApiException("KASI response is missing resultCode")
+            throw KasiApiException(kasiServiceError(resultCode))
         }
         val bodyNode = root.path("response").path("body")
         val items = parseItems(bodyNode.path("items"))
@@ -128,27 +123,7 @@ class KasiHolidayParser(
         )
     }
 
-    private fun serviceError(header: JsonNode): String {
-        val code =
-            header
-                .path("returnReasonCode")
-                .asString("")
-                .trim()
-                .ifBlank { null }
-        val message =
-            header
-                .path("returnAuthMsg")
-                .asString("")
-                .trim()
-                .ifBlank { null }
-                ?: header
-                    .path("errMsg")
-                    .asString("")
-                    .trim()
-                    .ifBlank { null }
-                ?: "service error"
-        return if (code == null) "KASI API error: $message" else "KASI API error $code: $message"
-    }
+    private fun serviceError(header: JsonNode): String = kasiServiceError(header.path("returnReasonCode").asString(""))
 
     private fun intField(
         node: JsonNode,
@@ -169,31 +144,28 @@ internal object KasiXmlErrors {
             try {
                 parse(xml)
             } catch (ex: Exception) {
-                return "KASI API returned XML instead of JSON: ${xml.trim().take(300)}"
+                return "KASI API returned XML instead of JSON"
             }
-        val code = text(document, "returnReasonCode") ?: text(document, "resultCode")
-        val message =
-            text(document, "returnAuthMsg")
-                ?: text(document, "resultMsg")
-                ?: text(document, "errMsg")
-                ?: "XML error response"
-        return if (code.isNullOrBlank()) {
-            "KASI API error: $message"
-        } else {
-            "KASI API error $code: $message"
-        }
+        return kasiServiceError(text(document, "returnReasonCode") ?: text(document, "resultCode"))
     }
 
     private fun parse(xml: String): Document {
         val factory = DocumentBuilderFactory.newInstance()
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-        runCatching {
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        }
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         factory.isExpandEntityReferences = false
-        runCatching { factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "") }
-        runCatching { factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "") }
-        return factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        factory.isXIncludeAware = false
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+        val builder = factory.newDocumentBuilder()
+        builder.setErrorHandler(
+            object : DefaultHandler() {
+                override fun error(exception: SAXParseException): Unit = throw exception
+
+                override fun fatalError(exception: SAXParseException): Unit = throw exception
+            },
+        )
+        return builder.parse(InputSource(StringReader(xml)))
     }
 
     private fun text(
@@ -210,4 +182,16 @@ internal object KasiXmlErrors {
             .trim()
             .ifBlank { null }
     }
+}
+
+/** External messages may echo the service key or request URI; only known codes and fixed diagnostics leave the client. */
+private fun kasiServiceError(rawCode: String?): String {
+    val code = rawCode?.trim()?.takeIf { it.matches(Regex("[0-9]{1,3}")) }
+    val detail =
+        when (code) {
+            "10" -> "invalid request parameter"
+            "30" -> "등록되지 않은 서비스키"
+            else -> "service error"
+        }
+    return if (code == null) "KASI API error: $detail" else "KASI API error $code: $detail"
 }

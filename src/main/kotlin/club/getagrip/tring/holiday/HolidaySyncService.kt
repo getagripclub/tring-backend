@@ -39,16 +39,15 @@ class HolidaySyncService(
         } catch (ex: HolidaySyncDisabledException) {
             throw ex
         } catch (ex: Exception) {
-            log.error("Korean holiday sync failed for {}: {}", year, ex.message)
-            HolidayYearSync(year, HolidaySyncStatus.FAILED, error = ex.message ?: "sync failed")
+            val message = if (ex is KasiApiException) "KASI holiday API request failed" else "Holiday sync failed"
+            log.error("Korean holiday sync failed for {} ({})", year, ex.javaClass.simpleName)
+            HolidayYearSync(year, HolidaySyncStatus.FAILED, error = message)
         }
     }
 
     private fun ensureEnabled() {
         if (!properties.syncEnabled()) {
-            throw HolidaySyncDisabledException(
-                "Korean holiday sync is disabled because DATA_GO_KR_SERVICE_KEY is not set",
-            )
+            throw HolidaySyncDisabledException()
         }
     }
 
@@ -70,10 +69,9 @@ class HolidaySyncService(
                 throw ex
             }
             log.warn(
-                "KASI {} rejected a year-only query for {}: {}",
+                "KASI {} rejected a year-only query for {}",
                 operation.path,
                 year,
-                ex.message,
             )
             return (1..12).flatMap { month -> fetchAllPages(operation, year, month) }
         }
@@ -109,8 +107,7 @@ class HolidaySyncService(
 
     private fun isRejectedYearQuery(ex: KasiApiException): Boolean {
         val message = ex.message.orEmpty()
-        return message.contains("KASI API error 10:") ||
-            message.contains("solMonth", ignoreCase = true)
+        return message.startsWith("KASI API error 10:")
     }
 
     private companion object {
