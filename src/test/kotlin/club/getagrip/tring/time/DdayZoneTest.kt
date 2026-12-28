@@ -89,7 +89,7 @@ class DdayZoneTest(
                 .single()
         assertThat(columnType.uppercase()).isEqualTo("TIMESTAMP WITH TIME ZONE")
         val versions = jdbc.sql("""SELECT "version" FROM "flyway_schema_history"""").query(String::class.java).list()
-        assertThat(versions).contains("6")
+        assertThat(versions).contains("8")
 
         calendar.current = MIDNIGHT
         val onTheDay = mapper.readTree(http.get("/ddays/$id", access).body)

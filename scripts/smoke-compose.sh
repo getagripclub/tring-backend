@@ -67,15 +67,21 @@ if ! grep -Eq '^[[:space:]]*\{[[:space:]]*"status"[[:space:]]*:[[:space:]]*"ok"[
     exit 1
 fi
 
-# V6 lives in Kotlin; the other versions are derived from the checked-in SQL files.
-{
-    printf '6:true\n'
-    for migration in "$root"/src/main/resources/db/migration/V*__*.sql; do
-        version="${migration##*/V}"
+# Fresh databases apply the latest baseline and only later versioned migrations.
+versions() {
+    for migration in "$root"/src/main/resources/db/migration/"$1"*__*.sql; do
+        [[ -f "$migration" ]] || continue
+        version="${migration##*/$1}"
         version="${version%%__*}"
-        printf '%s:true\n' "${version//_/.}"
+        printf '%s\n' "${version//_/.}"
     done
-} | LC_ALL=C sort > "$tmp/expected"
+}
+baseline="$(versions B | sort -V | tail -n 1)"
+{
+    printf '6\n'
+    versions V
+    if [[ -n "$baseline" ]]; then printf '%s\n' "$baseline"; fi
+} | sort -Vu | awk -v baseline="$baseline" 'baseline == "" || $0 == baseline { emit=1 } emit { print $0 ":true" }' | LC_ALL=C sort > "$tmp/expected"
 "${compose[@]}" exec --no-tty db psql --no-psqlrc --tuples-only --no-align \
     --username=tring --dbname=tring --set=ON_ERROR_STOP=1 \
     --command="SELECT version || ':' || success::text FROM public.flyway_schema_history WHERE version IS NOT NULL;" \
