@@ -69,28 +69,6 @@ class RefreshTokenRepository(
             .optional()
             .orElse(null)
 
-    fun hasActiveSession(
-        userId: UUID,
-        sessionId: UUID,
-        now: Instant,
-    ): Boolean =
-        jdbc
-            .sql(
-                """
-                SELECT EXISTS (
-                    SELECT 1 FROM refresh_token
-                    WHERE user_id = :userId
-                      AND family_id = :sessionId
-                      AND revoked_at IS NULL
-                      AND expires_at > :now
-                )
-                """.trimIndent(),
-            ).param("userId", userId)
-            .param("sessionId", sessionId)
-            .param("now", instants.bind(now))
-            .query(Boolean::class.java)
-            .single()
-
     fun claimActive(
         tokenHash: String,
         now: Instant,

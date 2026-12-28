@@ -40,6 +40,20 @@ GRANT CONNECT ON DATABASE tring TO tring_token_cleanup;
 GRANT USAGE ON SCHEMA public, cron TO tring_token_cleanup;
 GRANT EXECUTE ON FUNCTION public.cleanup_expired_refresh_tokens() TO tring_token_cleanup;
 
+-- Mixed deployments may provision V9 before V10. Grant the additional bounded function only when installed.
+SELECT to_regprocedure('public.cleanup_expired_login_history()') IS NOT NULL AS has_login_history \gset
+\if :has_login_history
+DO $$
+BEGIN
+    IF has_table_privilege('tring_token_cleanup', 'public.login_log', 'SELECT,INSERT,UPDATE,DELETE')
+        OR has_table_privilege('tring_token_cleanup', 'public.login_session', 'SELECT,INSERT,UPDATE,DELETE')
+    THEN
+        RAISE EXCEPTION 'Cleanup role must not have direct login table privileges';
+    END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION public.cleanup_expired_login_history() TO tring_token_cleanup;
+\endif
+
 -- Named schedules are idempotent per role. Do not schedule as superuser or app.
 SET ROLE tring_token_cleanup;
 SELECT cron.schedule(
@@ -47,6 +61,13 @@ SELECT cron.schedule(
     '20 3 * * *',
     'SELECT public.cleanup_expired_refresh_tokens()'
 );
+\if :has_login_history
+SELECT cron.schedule(
+    'tring-login-history-cleanup',
+    '25 3 * * *',
+    'SELECT public.cleanup_expired_login_history()'
+);
+\endif
 -- Limit pg_cron's own per-role run history so this cleanup does not create another unbounded log.
 SELECT cron.schedule(
     'tring-cron-history-cleanup',

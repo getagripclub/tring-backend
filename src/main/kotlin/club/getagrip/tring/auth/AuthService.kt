@@ -16,6 +16,7 @@ class AuthService(
     private val users: UserRepository,
     private val socialAccounts: SocialAccountRepository,
     private val refreshTokens: RefreshTokenRepository,
+    private val loginSessions: LoginSessions,
     private val accessTokens: AccessTokens,
     private val properties: AuthProperties,
     private val oauthProperties: OAuthProperties,
@@ -38,7 +39,7 @@ class AuthService(
         return checkNotNull(
             transactions.execute {
                 val user = findOrCreate(provider, subject, identity, request.name, now)
-                val sessionId = UUID.randomUUID()
+                val sessionId = loginSessions.start(user.id, request.device, provider, now)
                 val refresh =
                     refreshTokens.insert(
                         userId = user.id,
@@ -59,6 +60,10 @@ class AuthService(
         // A replay of an ancestor must not miss a descendant inserted by a concurrent rotation.
         val user = users.lockById(presented.userId) ?: throw InvalidRefreshTokenException()
         val now = clock.instant()
+        // A revoked or expired session is not allowed to mint fresh tokens.
+        if (!loginSessions.isActive(user.id, presented.familyId, now)) {
+            throw InvalidRefreshTokenException()
+        }
         // Atomically check hash, expiry, and revocation, then consume the valid token.
         val claimed = refreshTokens.claimActive(hash, now)
         if (claimed != null) {
@@ -73,7 +78,7 @@ class AuthService(
         }
         val existing = refreshTokens.findUnexpiredByHash(hash, now)
         if (existing?.revokedAt != null) {
-            refreshTokens.revokeFamily(existing.familyId, now)
+            loginSessions.revoke(user.id, existing.familyId, now)
             log.warn("Refresh token reuse detected; revoked the family")
         }
         // Expiration is enforced by the claim, independently of asynchronous database cleanup.
@@ -88,13 +93,13 @@ class AuthService(
         users.lockById(presented.userId) ?: return
         val now = clock.instant()
         val existing = refreshTokens.findUnexpiredByHash(hash, now) ?: return
-        refreshTokens.revokeFamily(existing.familyId, now)
+        loginSessions.revoke(existing.userId, existing.familyId, now)
     }
 
     fun authenticate(rawAccessToken: String): UUID? {
         val identity = accessTokens.verify(rawAccessToken) ?: return null
         return identity.userId.takeIf {
-            refreshTokens.hasActiveSession(it, identity.sessionId, clock.instant())
+            loginSessions.isActive(it, identity.sessionId, clock.instant())
         }
     }
 

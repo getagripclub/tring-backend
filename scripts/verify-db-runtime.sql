@@ -22,6 +22,8 @@ BEGIN
         'DROP TABLE public.dday',
         'TRUNCATE public.dday',
         'DELETE FROM public.flyway_schema_history',
+        'UPDATE public.login_log SET logged_in_at = now()',
+        'DELETE FROM public.login_log',
         'UPDATE public.flyway_schema_history SET success = false',
         'SET ROLE tring_migration',
         'SET ROLE tring',

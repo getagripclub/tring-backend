@@ -86,6 +86,57 @@ class AuthEndpointTest(
     }
 
     @Test
+    fun `device identity is scoped to the user and platform while sessions and login logs are per login`() {
+        val installation = UUID.randomUUID()
+        val subject = UUID.randomUUID().toString()
+
+        fun login(
+            user: String,
+            platform: String,
+        ): Session =
+            open(
+                http.post(
+                    "/auth/oauth/google",
+                    oauthLoginJson(user).dropLast(1) + """, "device":{"installationId":"$installation","platform":"$platform"}}""",
+                ),
+            )
+        val first = login(subject, "ANDROID")
+        val second = login(subject, "ANDROID")
+        login(subject, "IOS")
+        login(subject, "WEB")
+        login(UUID.randomUUID().toString(), "ANDROID")
+        assertThat(count("device")).isEqualTo(4)
+        assertThat(count("login_session")).isEqualTo(5)
+        assertThat(count("login_log")).isEqualTo(5)
+        assertThat(jdbc.sql("SELECT count(*) FROM login_session WHERE device_id IS NOT NULL").query(Long::class.java).single()).isEqualTo(5)
+        val rotated = open(http.post("/auth/refresh", token(first.refresh)))
+        assertThat(count("login_log")).isEqualTo(5)
+        assertThat(http.post("/auth/logout", token(rotated.refresh)).status).isEqualTo(204)
+        assertThat(http.get("/users/me", second.access).status).isEqualTo(200)
+        assertThat(count("login_log")).isEqualTo(5)
+    }
+
+    @Test
+    fun `legacy and invalid requests do not fabricate device identities`() {
+        session()
+        assertThat(count("device")).isZero()
+        assertThat(count("login_session")).isEqualTo(1)
+        assertThat(count("login_log")).isEqualTo(1)
+        val install = UUID.randomUUID()
+        assertThat(
+            http.post("/auth/oauth/google", """{"token":"invalid","device":{"installationId":"$install","platform":"IOS"}}""").status,
+        ).isEqualTo(401)
+        assertThat(
+            http.post("/auth/oauth/google", """{"token":"valid","device":{"installationId":"not-a-uuid","platform":"IOS"}}""").status,
+        ).isEqualTo(400)
+        assertThat(
+            http.post("/auth/oauth/google", """{"token":"valid","device":{"installationId":"$install","platform":"DESKTOP"}}""").status,
+        ).isEqualTo(400)
+        assertThat(count("device")).isZero()
+        assertThat(count("login_log")).isEqualTo(1)
+    }
+
+    @Test
     fun `the same provider account returns the existing user`() {
         val subject = "google-${UUID.randomUUID()}"
         val created = session("google", subject, "first@example.com", "Old")

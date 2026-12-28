@@ -1,6 +1,7 @@
 package club.getagrip.tring.auth
 
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import java.time.Instant
@@ -33,6 +34,9 @@ data class OAuthLoginRequest(
         nullable = true,
     )
     val name: String? = null,
+    @field:Valid
+    @field:Schema(description = "Client-generated installation identifier and platform. Optional for older clients.", nullable = true)
+    val device: DeviceRegistration? = null,
 ) {
     override fun toString(): String = "OAuthLoginRequest([redacted])"
 }
@@ -62,4 +66,17 @@ data class TokenResponse(
     val user: UserResponse,
 ) {
     override fun toString(): String = "TokenResponse([redacted])"
+}
+
+enum class DevicePlatform {
+    WEB,
+    IOS,
+    ANDROID,
+}
+
+data class DeviceRegistration(
+    val installationId: UUID,
+    val platform: DevicePlatform,
+) {
+    override fun toString(): String = "DeviceRegistration([redacted])"
 }
