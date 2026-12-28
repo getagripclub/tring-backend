@@ -19,7 +19,7 @@ class DeviceRepository(
             .sql(
                 """
                 INSERT INTO device (id, installation_id, platform, created_at, last_login_at)
-                VALUES (:id, :installationId, :platform, :now, :now)
+                VALUES (:id, :installationId, CAST(:platform AS device_platform), :now, :now)
                 ON CONFLICT (platform, installation_id)
                 DO UPDATE SET last_login_at = GREATEST(device.last_login_at, EXCLUDED.last_login_at)
                 RETURNING id

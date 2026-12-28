@@ -1,7 +1,10 @@
+CREATE TYPE device_platform AS ENUM ('WEB', 'IOS', 'ANDROID');
+REVOKE ALL ON TYPE device_platform FROM PUBLIC;
+
 CREATE TABLE device (
     id UUID PRIMARY KEY,
     installation_id UUID NOT NULL,
-    platform VARCHAR(16) NOT NULL CHECK (platform IN ('WEB', 'IOS', 'ANDROID')),
+    platform device_platform NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     last_login_at TIMESTAMP WITH TIME ZONE NOT NULL,
     CONSTRAINT uq_device_installation UNIQUE (platform, installation_id)

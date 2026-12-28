@@ -96,6 +96,23 @@ class AuthEndpointTest(
     }
 
     @Test
+    fun `database device platform is an enum with only supported values`() {
+        assertThat(
+            jdbc.sql("SELECT enum_range(NULL::device_platform)::text").query(String::class.java).single(),
+        ).isEqualTo("{WEB,IOS,ANDROID}")
+        assertThat(
+            jdbc
+                .sql(
+                    "SELECT udt_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'device' AND column_name = 'platform'",
+                ).query(String::class.java)
+                .single(),
+        ).isEqualTo("device_platform")
+        assertThatThrownBy {
+            jdbc.sql("SELECT CAST('DESKTOP' AS device_platform)").query(String::class.java).single()
+        }.isInstanceOf(DataAccessException::class.java)
+    }
+
+    @Test
     fun `devices are shared by installation but account connections and sessions stay scoped to the user`() {
         val installation = UUID.randomUUID()
         val subject = UUID.randomUUID().toString()

@@ -38,4 +38,9 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND c.relkind = 'r'
 AND c.relname IN ('holiday', 'app_user', 'social_account', 'refresh_token', 'dday', 'flyway_schema_history', 'admin_alert', 'device', 'account_device', 'login_session', 'login_log')
 AND c.relowner <> 'tring_migration'::regrole \gexec
+-- Transfer ownership of the known enum if a legacy bootstrap administrator created it.
+SELECT format('ALTER TYPE public.%I OWNER TO tring_migration', t.typname)
+FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+WHERE n.nspname = 'public' AND t.typname = 'device_platform' AND t.typtype = 'e'
+AND t.typowner <> 'tring_migration'::regrole \gexec
 COMMIT;
