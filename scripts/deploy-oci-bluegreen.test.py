@@ -1,0 +1,170 @@
+"""Blue-green deployment tests with fake Docker/Nginx/HTTP and no network."""
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT=pathlib.Path(__file__).with_name("deploy-oci-bluegreen.sh").resolve()
+OLD,NEW="1"*40,"2"*40
+BASE="""name: tring-pg
+services:
+  db:
+    image: postgres:17
+  app:
+    image: tring-app:old
+    ports:
+    - 127.0.0.1:18088:8080
+  app-green:
+    image: tring-app:old
+    ports:
+    - 127.0.0.1:18091:8080
+"""
+FAKE=r'''#!/usr/bin/env python3
+import json,os,pathlib,re,sys
+name=pathlib.Path(sys.argv[0]).name
+args=sys.argv[1:]
+root=pathlib.Path(os.environ["TEST_ROOT"])
+scenario=os.environ["SCENARIO"]
+state=root/"state.json"
+d=json.loads(state.read_text())
+with (root/"calls.log").open("a") as f: f.write(name+" "+" ".join(args)+"\n")
+def done(code=0):
+    tmp=state.with_name(f"state.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(d)); os.replace(tmp,state); sys.exit(code)
+if name in ("sleep","flock"): done()
+if name=="date": print("1200" if "+%H%M" in args else "2026"); done()
+if name=="curl":
+    url=args[-1]
+    if scenario=="post-switch" and d["route"]=="green" and not d["blue_running"] and "public" in url: done(22)
+    if scenario=="public-switch" and d["route"]=="green" and "public" in url: done(22)
+    if "-D" in args: print("HTTP/1.1 200 OK\r\nX-Tring-Slot: "+d["route"]+"\r\n")
+    elif "health" in url: print('{"status":"UP"}')
+    elif "/ping" in url: print('{"status":"ok"}')
+    elif "/holidays" in url: print("[]")
+    else: print("401")
+    done()
+if name=="git":
+    if "rev-parse" in args: print("3"*40 if scenario=="superseded" else "2"*40)
+    if "diff" in args and scenario=="schema": done(1)
+    if "archive" in args: sys.stdout.buffer.write(bytes(10240))
+    done()
+if name!="docker": done(99)
+if args[0]=="compose":
+    slot={"app":"blue","app-green":"green"}.get(args[-1])
+    if "ps" in args:
+        if args[-1]=="db": print("d"*64)
+        elif d[slot+"_running"]: print(("a" if slot=="blue" else "b")*64)
+    elif "up" in args:
+        slot_service=args[-1]
+        config=(root/"compose.yaml").read_text()
+        match=re.search(r"(?ms)^  "+re.escape(slot_service)+r":\n.*?^    image: tring-app:([^\n]+)",config)
+        d[slot+"_image"]="new" if match.group(1)=="2"*40 else "old"
+        d[slot+"_running"]=True
+    elif "stop" in args: d[slot+"_running"]=False
+    elif "config" not in args: done(91)
+    done()
+if args[0]=="inspect":
+    if args[-1]=="d"*64: print("healthy sha256:db")
+    else:
+        slot="blue" if args[-1]=="a"*64 else "green"
+        unhealthy=scenario=="candidate-fail" and d[slot+"_image"]=="new"
+        print(("unhealthy" if unhealthy else "healthy")+" sha256:"+d[slot+"_image"])
+    done()
+if args[0]=="port": done()
+if args[:2]==["image","inspect"]:
+    print(("sha256:old" if "1"*40 in args[-1] else "sha256:new") if ".Id" in args[-2] else (("2" if args[-1]=="sha256:new" else "1")*40))
+    done()
+if args[0]=="build": done()
+if args[0]=="top":
+    print("nginx: worker process is shutting down" if scenario=="draining" and d["route"]=="green" else "nginx: worker process")
+    done()
+if args[0]=="exec" and args[1]=="tring-router":
+    if "reload" in args:
+        config=(root/"router"/"default.conf").read_text()
+        slot=re.search("X-Tring-Slot (blue|green)",config).group(1)
+        if scenario=="reload-fail" and slot=="green": done(1)
+        d["route"]=slot
+    done()
+done(98)
+'''
+
+class BlueGreenTest(unittest.TestCase):
+    def run_case(self, scenario, initial="blue", mode="--apply"):
+        with tempfile.TemporaryDirectory() as path:
+            root=pathlib.Path(path); mocked=root/"bin"; mocked.mkdir()
+            for name in ("docker","git","curl","sleep","flock","date"):
+                f=mocked/name; f.write_text(FAKE); f.chmod(0o755)
+            router=root/"router"; router.mkdir()
+            template=SCRIPT.with_name("tring-router.conf.template")
+            service="app" if initial=="blue" else "app-green"
+            (router/"default.conf").write_text(template.read_text().replace("__TRING_SLOT__",initial).replace("__TRING_APP__","tring-pg-"+service+"-1"))
+            (root/"DEPLOYED_SHA").write_text(OLD+"\n")
+            (root/"ACTIVE_RELEASE").write_text(initial+" "+OLD+"\n")
+            (root/"compose.yaml").write_text(BASE); (root/"app.env").touch()
+            (root/"state.json").write_text(json.dumps(dict(route=initial,blue_running=initial=="blue",green_running=initial=="green",blue_image="old",green_image="old")))
+            env=dict(os.environ,TEST_ROOT=path,SCENARIO=scenario,TRING_DEPLOY_ROUTER_DIR=str(router),TRING_DEPLOY_PUBLIC_BASE="https://public.test/dday",TRING_DEPLOY_ROUTER_TEMPLATE=str(template))
+            env["PATH"]=f"{mocked}:{env['PATH']}"
+            cmd=["bash",str(SCRIPT),mode]+([NEW] if mode=="--apply" else [])
+            r=subprocess.run(cmd,cwd=path,env=env,text=True,capture_output=True,timeout=30)
+            return r,json.loads((root/"state.json").read_text()),(root/"ACTIVE_RELEASE").read_text().strip(),(root/"calls.log").read_text(),(root/".app-deploy-pending").exists(),(root/"compose.yaml").read_text()
+
+    def test_read_only_status(self):
+        r,d,marker,log,pending,config=self.run_case("ok",mode="--check")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertNotIn("docker build",log)
+        self.assertEqual(marker,"blue "+OLD)
+
+    def test_both_slot_directions_start_before_proxy_then_stop(self):
+        for old,new,old_service,new_service in [("blue","green","app","app-green"),("green","blue","app-green","app")]:
+            with self.subTest(old=old):
+                r,d,marker,log,pending,config=self.run_case("ok",initial=old)
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertEqual(d["route"],new)
+                self.assertTrue(d[new+"_running"]); self.assertFalse(d[old+"_running"])
+                self.assertEqual(marker,new+" "+NEW)
+                self.assertLess(log.index("up -d --no-deps --no-build "+new_service),log.index("nginx -s reload"))
+                self.assertLess(log.index("nginx -s reload"),log.index("stop -t 30 "+old_service))
+                self.assertFalse(pending)
+
+    def test_operator_same_image_rehearsal_switches_without_build(self):
+        r,d,marker,log,pending,config=self.run_case("ok",mode="--rehearse")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(d["route"],"green")
+        self.assertEqual(marker,"green "+OLD)
+        self.assertNotIn("docker build",log)
+        self.assertFalse(pending)
+
+    def test_candidate_failed_keeps_blue_route(self):
+        r,d,marker,log,pending,config=self.run_case("candidate-fail")
+        self.assertNotEqual(r.returncode,0,r.stderr)
+        self.assertNotIn("nginx -s reload",log)
+        self.assertEqual(d["route"],"blue")
+        self.assertTrue(d["blue_running"]); self.assertFalse(d["green_running"])
+        self.assertEqual(config,BASE); self.assertFalse(pending)
+
+    def test_failed_reload_or_public_check_restores_blue(self):
+        for scenario in ("reload-fail","public-switch","post-switch"):
+            with self.subTest(scenario=scenario):
+                r,d,marker,log,pending,config=self.run_case(scenario)
+                self.assertNotEqual(r.returncode,0,r.stderr)
+                self.assertEqual(d["route"],"blue")
+                self.assertTrue(d["blue_running"]); self.assertFalse(d["green_running"])
+                self.assertEqual(marker,"blue "+OLD); self.assertFalse(pending)
+
+    def test_long_drain_leaves_old_app_running(self):
+        r,d,marker,log,pending,config=self.run_case("draining")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertTrue(d["blue_running"]); self.assertTrue(d["green_running"])
+        self.assertEqual(d["route"],"green"); self.assertNotIn("stop -t 30 app\n",log)
+        self.assertFalse(pending)
+
+    def test_schema_or_superseded_never_builds_or_switches(self):
+        for scenario in ("schema","superseded"):
+            r,d,marker,log,pending,config=self.run_case(scenario)
+            self.assertNotIn("docker build",log)
+            self.assertEqual(d["route"],"blue")
+            self.assertEqual(marker,"blue "+OLD)
+
+if __name__ == "__main__": unittest.main()

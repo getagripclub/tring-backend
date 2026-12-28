@@ -5,10 +5,15 @@ IFS= read -r request
 source /etc/tring-deploy.conf
 cd "$TRING_DEPLOY_RELEASE_DIR"
 export TRING_DEPLOY_MIGRATION_ENV TRING_DEPLOY_BACKUP_DIR TRING_DEPLOY_BACKUP_KEY_DIR
+release_script=/usr/local/libexec/tring-oci-release
+if [[ -f ACTIVE_RELEASE ]]; then
+    release_script=/usr/local/libexec/tring-oci-bluegreen
+    export TRING_DEPLOY_ROUTER_DIR TRING_DEPLOY_PUBLIC_BASE
+fi
 if [[ "$request" == status ]]; then
-    exec /usr/local/libexec/tring-oci-release --check
+    exec "$release_script" --check
 elif [[ "$request" =~ ^deploy\ ([0-9a-f]{40})$ ]]; then
-    exec /usr/local/libexec/tring-oci-release --apply "${BASH_REMATCH[1]}"
+    exec "$release_script" --apply "${BASH_REMATCH[1]}"
 else
     exit 126
 fi

@@ -30,7 +30,8 @@ data = json.loads(state.read_text())
 with (root/"calls.log").open("a") as f:
     f.write(name + " " + " ".join(args) + "\n")
 def done(code=0):
-    state.write_text(json.dumps(data))
+    tmp=state.with_name(f"state.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data)); os.replace(tmp,state)
     sys.exit(code)
 if name in ("sleep", "flock"):
     done(1 if name=="flock" and scenario=="lock" else 0)
