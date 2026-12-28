@@ -33,6 +33,8 @@ object DatabaseMigration {
                 )
                 statement.execute("GRANT SELECT, INSERT ON public.login_log TO tring_app")
                 statement.execute("GRANT SELECT ON public.flyway_schema_history TO tring_app")
+                statement.execute("GRANT SELECT, INSERT ON public.admin_alert TO tring_app")
+                statement.execute("GRANT UPDATE (delivery_status, finished_at) ON public.admin_alert TO tring_app")
             }
             connection.commit()
         }
