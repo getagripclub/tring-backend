@@ -18,3 +18,12 @@ OCI PostgreSQL 배포 디렉터리의 `app.env`에 `TRING_DISCORD_ERROR_WEBHOOK_
 알림 대상은 앱이 반환한 HTTP 5xx와 정기 공휴일 동기화 실패입니다. 4xx, 운영 프록시에서만 발생하는 502, 프로세스 종료는 감지하지 않습니다. 오류 종류별 5분에 한 번, 고정 메시지만 보내며 URL, 요청 본문, 인증 정보, 예외 상세는 보내지 않습니다. 디스코드 전송 실패는 API나 스케줄러 처리 결과에 영향을 주지 않습니다.
 
 처음 활성화할 때 `app.env`를 접근 권한 0600의 별도 파일로 백업하고, 운영 Compose의 `app`이 기존 `env_file: app.env`를 읽는지 확인합니다. `deploy-postgres-app.sh --check`가 통과하면 키를 추가하고, 검토된 새 main SHA를 기존 배포 절차로 적용합니다. 배포 스크립트의 런타임 변경 차단 조건을 완화하지 않습니다. 이전 릴리스부터 런타임 설정 차이가 있으면 별도 검토 후에 배포합니다. 배포 실패 시 스크립트의 앱 이미지 복귀 결과를 확인하고, 백업에서 `app.env`를 복원한 뒤 필요하면 `docker compose -f compose.yaml up -d --no-deps --no-build app`로 앱만 갱신합니다. DB는 재시작하지 않습니다.
+
+## GitHub Actions OCI 자동 배포
+
+- `main` push (또는 main에서 수동 실행)만 `Deploy backend to OCI`를 시작한다. PR CI와 배포를 분리하고 같은 전체 CI를 main SHA에서 다시 통과시킨 뒤에만 배포한다. 배포는 직렬화하며 실행 중인 배포는 취소하지 않는다. 오래된 대기 실행은 최신 main을 덮어쓰지 않는다.
+- `tring-production` GitHub Environment는 main 브랜치만 허용한다. 시크릿: `TRING_DEPLOY_SSH_KEY`, `TRING_DEPLOY_KNOWN_HOSTS`. 환경 변수: `TRING_DEPLOY_HOST`, `TRING_DEPLOY_USER`. 키는 전용 계정용으로 생성하며 기존 운영 SSH 키를 저장하지 않는다. 호스트 키는 사전에 검증한 공개키로 고정한다. DB, JWT, 암호화 키는 OCI에만 유지한다.
+- OCI의 `tring-deploy`는 Docker/Sudo 관리자 그룹에 포함하지 않고, authorized_keys의 `restrict,command=...`로 쉘·포워딩·PTY를 차단한다. 운영자가 검토하여 설치한 root 소유 게이트/runner만 호출하고, runner는 `status` 또는 정확히 40자리 SHA를 받은 경우에만 고정된 배포 스크립트를 실행한다. 운영 스크립트는 저장소에서 내려받은 임의의 쉘 파일을 호스트에서 실행하지 않는다. 경로와 sudoers는 운영자가 별도 검토한다.
+- `scripts/deploy-oci-release.sh`는 기존 운영 컨테이너와 스키마를 확인하며, main 최신 SHA를 빌드한다. DB 컨테이너/볼륨은 유지하고 앱만 교체한다. 새 앱의 HTTP 및 인증 거부 상태가 정상일 때만 릴리스 마커를 갱신한다. 실패 시 이전 앱을 복원하고 DB는 자동 복구하지 않는다.
+- V12는 기존 V11 INSERT와 호환되는 검토된 예외다. 해당 SQL 및 pg_cron SQL 해시가 일치할 때에만 기존 OCI에서 암호화 백업·무결성 검증 후 분리된 Flyway 계정으로 적용하며, 새 앱 정상화 후 03:35 정리 cron을 등록한다. 임의의 후속 스키마 변경, DB 이미지/권한 변경은 안전을 위해 자동 배포를 거부하고 호환성·백업·이관 계획을 먼저 검토한다. 마이그레이션 오류 뒤에는 pending 마커를 남겨 반복 적용하지 않는다. 이전 앱 복원 시 신규 기기 정리 작업은 비활성화한다. 새 스키마가 이전 코드와 호환되지 않는 경우 별도 단계 배포를 진행한다.
+- 앱 교체는 현재 단일 운영 앱 컨테이너 구조에서 수행하므로 잠시 502가 발생할 수 있다. DB 컨테이너 재시작·볼륨 삭제는 하지 않는다. 운영 스크립트 정책 변경 시 root 소유 설치본도 별도로 업데이트한다.
