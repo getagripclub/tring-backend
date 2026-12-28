@@ -54,6 +54,20 @@ END $$;
 GRANT EXECUTE ON FUNCTION public.cleanup_expired_login_history() TO tring_token_cleanup;
 \endif
 
+-- V12 is additive; old deployments can still provision the previous jobs independently.
+SELECT to_regprocedure('public.cleanup_inactive_devices()') IS NOT NULL AS has_inactive_devices \gset
+\if :has_inactive_devices
+DO $$
+BEGIN
+    IF has_table_privilege('tring_token_cleanup', 'public.device', 'SELECT,INSERT,UPDATE,DELETE')
+        OR has_table_privilege('tring_token_cleanup', 'public.account_device', 'SELECT,INSERT,UPDATE,DELETE')
+    THEN
+        RAISE EXCEPTION 'Cleanup role must not have direct device table privileges';
+    END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION public.cleanup_inactive_devices() TO tring_token_cleanup;
+\endif
+
 -- Named schedules are idempotent per role. Do not schedule as superuser or app.
 SET ROLE tring_token_cleanup;
 SELECT cron.schedule(
@@ -66,6 +80,13 @@ SELECT cron.schedule(
     'tring-login-history-cleanup',
     '25 3 * * *',
     'SELECT public.cleanup_expired_login_history()'
+);
+\endif
+\if :has_inactive_devices
+SELECT cron.schedule(
+    'tring-device-cleanup',
+    '35 3 * * *',
+    'SELECT public.cleanup_inactive_devices()'
 );
 \endif
 -- Limit pg_cron's own per-role run history so this cleanup does not create another unbounded log.

@@ -154,6 +154,102 @@ class AuthEndpointTest(
     }
 
     @Test
+    fun `successful token issuance updates only the session installation activity`() {
+        val installation = UUID.randomUUID()
+        val otherInstallation = UUID.randomUUID()
+        val subject = UUID.randomUUID().toString()
+
+        fun login(
+            user: String,
+            device: UUID,
+        ): Session =
+            open(
+                http.post(
+                    "/auth/oauth/google",
+                    oauthLoginJson(user).dropLast(1) + """, "device":{"installationId":"$device","platform":"WEB"}}""",
+                ),
+            )
+
+        fun activity(device: UUID): Pair<Instant, Instant> =
+            jdbc
+                .sql("SELECT last_login_at, last_token_issued_at FROM device WHERE installation_id = :id")
+                .param("id", device)
+                .query { rs, _ ->
+                    rs.getObject("last_login_at", OffsetDateTime::class.java).toInstant() to
+                        rs.getObject("last_token_issued_at", OffsetDateTime::class.java).toInstant()
+                }.single()
+
+        val first = login(subject, installation)
+        login(UUID.randomUUID().toString(), installation)
+        login(subject, otherInstallation)
+        assertThat(activity(installation).first).isEqualTo(activity(installation).second)
+        val loginAt = activity(installation).first
+        val other = activity(otherInstallation)
+
+        jdbc
+            .sql("UPDATE device SET last_token_issued_at = TIMESTAMPTZ '2026-01-01 00:00:00Z' WHERE installation_id = :id")
+            .param("id", installation)
+            .update()
+        val old = Instant.parse("2026-01-01T00:00:00Z")
+        assertThat(http.get("/users/me", first.access).status).isEqualTo(200)
+        assertThat(activity(installation).second).isEqualTo(old)
+        assertThat(http.post("/auth/refresh", token("invalid-refresh")).status).isEqualTo(401)
+        assertThat(activity(installation).second).isEqualTo(old)
+
+        val rotated = open(http.post("/auth/refresh", token(first.refresh)))
+        val refreshed = activity(installation)
+        assertThat(refreshed.first).isEqualTo(loginAt)
+        assertThat(refreshed.second).isAfter(old)
+        assertThat(activity(otherInstallation)).isEqualTo(other)
+
+        assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+        assertThat(activity(installation)).isEqualTo(refreshed)
+        assertThat(http.post("/auth/logout", token(rotated.refresh)).status).isEqualTo(204)
+        assertThat(activity(installation)).isEqualTo(refreshed)
+    }
+
+    @Test
+    fun `inactive device cleanup skips locked rows and preserves legacy inserts`() {
+        val old = UUID.randomUUID()
+        val legacy = UUID.randomUUID()
+        jdbc
+            .sql(
+                """
+                INSERT INTO device (id, installation_id, platform, created_at, last_login_at)
+                VALUES (:id, :id, 'WEB', now(), now())
+                """.trimIndent(),
+            ).param("id", legacy)
+            .update()
+        assertThat(
+            jdbc
+                .sql("SELECT last_token_issued_at IS NOT NULL FROM device WHERE id=:id")
+                .param("id", legacy)
+                .query(Boolean::class.java)
+                .single(),
+        ).isTrue()
+        jdbc
+            .sql(
+                """
+                INSERT INTO device (id, installation_id, platform, created_at, last_login_at, last_token_issued_at)
+                VALUES (:id, :id, 'WEB', now()-interval '100 days', now()-interval '100 days', now()-interval '100 days')
+                """.trimIndent(),
+            ).param("id", old)
+            .update()
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("SELECT id FROM device WHERE id=? FOR UPDATE").use { statement ->
+                statement.setObject(1, old)
+                statement.executeQuery().use { assertThat(it.next()).isTrue() }
+            }
+            assertThat(jdbc.sql("SELECT cleanup_inactive_devices()").query(Long::class.java).single()).isZero()
+            assertThat(count("device")).isEqualTo(2)
+            connection.commit()
+        }
+        assertThat(jdbc.sql("SELECT cleanup_inactive_devices()").query(Long::class.java).single()).isEqualTo(1)
+        assertThat(jdbc.sql("SELECT id FROM device").query(UUID::class.java).single()).isEqualTo(legacy)
+    }
+
+    @Test
     fun `new device registration alerts at ten and above without blocking or re-alerting on reuse`() {
         val subject = UUID.randomUUID().toString()
         val first = UUID.randomUUID()
