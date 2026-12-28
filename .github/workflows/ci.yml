@@ -33,7 +33,7 @@ jobs:
       TRING_TEST_DB_USER: tring
       TRING_TEST_DB_PASSWORD: tring_ci_only
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
