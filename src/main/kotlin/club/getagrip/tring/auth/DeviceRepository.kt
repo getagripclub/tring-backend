@@ -12,21 +12,19 @@ class DeviceRepository(
     private val instants: StoredInstants,
 ) {
     fun register(
-        userId: UUID,
         device: DeviceRegistration,
         now: Instant,
     ): UUID =
         jdbc
             .sql(
                 """
-                INSERT INTO device (id, user_id, installation_id, platform, created_at, last_login_at)
-                VALUES (:id, :userId, :installationId, :platform, :now, :now)
-                ON CONFLICT (user_id, platform, installation_id)
+                INSERT INTO device (id, installation_id, platform, created_at, last_login_at)
+                VALUES (:id, :installationId, :platform, :now, :now)
+                ON CONFLICT (platform, installation_id)
                 DO UPDATE SET last_login_at = GREATEST(device.last_login_at, EXCLUDED.last_login_at)
                 RETURNING id
                 """.trimIndent(),
             ).param("id", UUID.randomUUID())
-            .param("userId", userId)
             .param("installationId", device.installationId)
             .param("platform", device.platform.name)
             .param("now", instants.bind(now))

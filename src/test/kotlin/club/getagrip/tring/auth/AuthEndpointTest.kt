@@ -41,6 +41,7 @@ class AuthEndpointTest(
         jdbc.sql("DELETE FROM refresh_token").update()
         jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
+        jdbc.sql("DELETE FROM device").update()
     }
 
     @Test
@@ -86,7 +87,7 @@ class AuthEndpointTest(
     }
 
     @Test
-    fun `device identity is scoped to the user and platform while sessions and login logs are per login`() {
+    fun `devices are shared by installation but account connections and sessions stay scoped to the user`() {
         val installation = UUID.randomUUID()
         val subject = UUID.randomUUID().toString()
 
@@ -104,8 +105,16 @@ class AuthEndpointTest(
         val second = login(subject, "ANDROID")
         login(subject, "IOS")
         login(subject, "WEB")
-        login(UUID.randomUUID().toString(), "ANDROID")
-        assertThat(count("device")).isEqualTo(4)
+        val another = login(UUID.randomUUID().toString(), "ANDROID")
+        assertThat(count("device")).isEqualTo(3)
+        assertThat(count("account_device")).isEqualTo(4)
+        assertThat(
+            jdbc
+                .sql(
+                    "SELECT COUNT(*) FROM account_device GROUP BY device_id ORDER BY count(*) DESC LIMIT 1",
+                ).query(Long::class.java)
+                .single(),
+        ).isEqualTo(2)
         assertThat(count("login_session")).isEqualTo(5)
         assertThat(count("login_log")).isEqualTo(5)
         assertThat(jdbc.sql("SELECT count(*) FROM login_session WHERE device_id IS NOT NULL").query(Long::class.java).single()).isEqualTo(5)
@@ -113,13 +122,37 @@ class AuthEndpointTest(
         assertThat(count("login_log")).isEqualTo(5)
         assertThat(http.post("/auth/logout", token(rotated.refresh)).status).isEqualTo(204)
         assertThat(http.get("/users/me", second.access).status).isEqualTo(200)
+        assertThat(http.get("/users/me", another.access).status).isEqualTo(200)
+        assertThat(count("account_device")).isEqualTo(4)
         assertThat(count("login_log")).isEqualTo(5)
+    }
+
+    @Test
+    fun `login history insertion failure rolls back registration and session`() {
+        // This disposable test schema rejects the history write in the successful login transaction.
+        jdbc.sql("ALTER TABLE login_log ADD CONSTRAINT test_reject_history CHECK (false)").update()
+        try {
+            val install = UUID.randomUUID()
+            val subject = UUID.randomUUID().toString()
+            val failed =
+                http.post(
+                    "/auth/oauth/google",
+                    oauthLoginJson(subject).dropLast(1) + """, "device":{"installationId":"$install","platform":"WEB"}}""",
+                )
+            assertThat(failed.status).isEqualTo(500)
+            listOf("app_user", "social_account", "device", "account_device", "login_session", "login_log", "refresh_token").forEach {
+                assertThat(count(it)).describedAs(it).isZero()
+            }
+        } finally {
+            jdbc.sql("ALTER TABLE login_log DROP CONSTRAINT test_reject_history").update()
+        }
     }
 
     @Test
     fun `legacy and invalid requests do not fabricate device identities`() {
         session()
         assertThat(count("device")).isZero()
+        assertThat(count("account_device")).isZero()
         assertThat(count("login_session")).isEqualTo(1)
         assertThat(count("login_log")).isEqualTo(1)
         val install = UUID.randomUUID()
@@ -133,6 +166,7 @@ class AuthEndpointTest(
             http.post("/auth/oauth/google", """{"token":"valid","device":{"installationId":"$install","platform":"DESKTOP"}}""").status,
         ).isEqualTo(400)
         assertThat(count("device")).isZero()
+        assertThat(count("account_device")).isZero()
         assertThat(count("login_log")).isEqualTo(1)
     }
 

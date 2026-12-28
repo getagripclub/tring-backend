@@ -1,13 +1,21 @@
 CREATE TABLE device (
     id UUID PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
     installation_id UUID NOT NULL,
     platform VARCHAR(16) NOT NULL CHECK (platform IN ('WEB', 'IOS', 'ANDROID')),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     last_login_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    CONSTRAINT uq_device_installation UNIQUE (user_id, platform, installation_id),
-    CONSTRAINT uq_device_owner UNIQUE (user_id, id)
+    CONSTRAINT uq_device_installation UNIQUE (platform, installation_id)
 );
+
+-- One installation can be shared by several accounts; only the authenticated account is linked.
+CREATE TABLE account_device (
+    user_id UUID NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
+    device_id UUID NOT NULL REFERENCES device (id),
+    linked_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    last_login_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    PRIMARY KEY (user_id, device_id)
+);
+CREATE INDEX idx_account_device_device ON account_device (device_id);
 
 CREATE TABLE login_session (
     id UUID PRIMARY KEY,
@@ -16,7 +24,7 @@ CREATE TABLE login_session (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     revoked_at TIMESTAMP WITH TIME ZONE,
     CONSTRAINT uq_login_session_owner UNIQUE (user_id, id),
-    CONSTRAINT fk_login_session_device FOREIGN KEY (user_id, device_id) REFERENCES device (user_id, id)
+    CONSTRAINT fk_login_session_device FOREIGN KEY (user_id, device_id) REFERENCES account_device (user_id, device_id)
 );
 
 -- Preserve existing family IDs used in issued JWTs; legacy sessions have no asserted device.

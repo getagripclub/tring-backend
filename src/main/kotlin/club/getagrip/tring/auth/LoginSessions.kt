@@ -8,6 +8,7 @@ import java.util.UUID
 @Service
 class LoginSessions(
     private val devices: DeviceRepository,
+    private val accountDevices: AccountDeviceRepository,
     private val sessions: LoginSessionRepository,
     private val logs: LoginLogRepository,
     private val refreshTokens: RefreshTokenRepository,
@@ -18,7 +19,10 @@ class LoginSessions(
         provider: OAuthProvider,
         now: Instant,
     ): UUID {
-        val deviceId = device?.let { devices.register(userId, it, now) }
+        val deviceId =
+            device?.let { registration ->
+                devices.register(registration, now).also { accountDevices.link(userId, it, now) }
+            }
         val id = sessions.start(userId, deviceId, now)
         logs.record(userId, id, provider, now)
         return id

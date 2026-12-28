@@ -1,6 +1,6 @@
 # Device, session and login history
 
-A device is an account-scoped client installation, not a credential. A session belongs to one login and survives token rotation. Each successful OAuth login records one history event in the same transaction; refresh and logout do not create extra events. The existing client API remains compatible when `device` is omitted, with a nullable legacy device association and no fabricated historical records.
+A device identifies a client installation, not a credential. The account_device table models the many-to-many connection between devices and accounts; the session references the authenticated account-device pair. A session belongs to one login and survives token rotation. Each successful OAuth login records one history event in the same transaction; refresh and logout do not create extra events. The existing client API remains compatible when `device` is omitted, with a nullable legacy device association and no fabricated historical records.
 
 To register a device, send the installation ID with the verified OAuth exchange:
 
@@ -8,7 +8,7 @@ To register a device, send the installation ID with the verified OAuth exchange:
 {"token":"provider-token","device":{"installationId":"11111111-1111-4111-8111-111111111111","platform":"WEB"}}
 ```
 
-Supported platforms are `WEB`, `IOS`, and `ANDROID`. Generate a random UUID once per installation. Web clients persist it in the browser profile's localStorage; native clients persist it separately from auth tokens in secure storage. Reuse it on login and logout, and never use a device ID as proof of identity. Private browsing and cleared storage naturally create fresh installations. The server upserts only after verified login, with a uniqueness constraint on user, platform and installation ID. A WebView using native auth sends the native platform, not WEB.
+Supported platforms are `WEB`, `IOS`, and `ANDROID`. Generate a random UUID once per installation. Web clients persist it in the browser profile's localStorage; native clients persist it separately from auth tokens in secure storage. Reuse it on login and logout, and never use a device ID as proof of identity. Private browsing and cleared storage naturally create fresh installations. The server upserts only after verified login, with a uniqueness constraint on platform and installation ID for device and a composite primary key on user and device for account_device. Repeated logins update the existing connection rather than creating duplicates. Authentication, device registration, account linkage, new session, login history and refresh credential are atomic; logout revokes the session but leaves the account linkage. Never authorize access to another account solely by knowing an installation UUID. A WebView using native auth sends the native platform, not WEB.
 
 Push subscriptions are independent of authentication and installation identity. No notification route is implied by an installation UUID. A separate optional subscription per device is intended when the push provider and registration API are introduced; no Firebase integration is necessary for device registration itself.
 
