@@ -49,6 +49,14 @@ class LoginSessions(
         )
     }
 
+    fun markTokenIssued(
+        userId: UUID,
+        sessionId: UUID,
+        now: Instant,
+    ) {
+        devices.markTokenIssued(userId, sessionId, now)
+    }
+
     fun isActive(
         userId: UUID,
         sessionId: UUID,

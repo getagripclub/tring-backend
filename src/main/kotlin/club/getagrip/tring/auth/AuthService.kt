@@ -74,6 +74,7 @@ class AuthService(
                     expiresAt = now.plus(properties.refreshTtl),
                     createdAt = now,
                 )
+            loginSessions.markTokenIssued(user.id, claimed.familyId, now)
             return tokenResponse(user, claimed.familyId, issued)
         }
         val existing = refreshTokens.findUnexpiredByHash(hash, now)
