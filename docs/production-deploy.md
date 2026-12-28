@@ -33,3 +33,7 @@ OCI PostgreSQL 배포 디렉터리의 `app.env`에 `TRING_DISCORD_ERROR_WEBHOOK_
 V12 최초 자동 배포 이후부터 두 앱 슬롯(`app`, `app-green`)에 동일한 runtime 계정·환경 및 DB 네트워크를 적용한다. 배포 전용 게이트는 그대로 유지하고 호스트에 `ACTIVE_RELEASE`를 만들면 root 소유 runner가 blue-green 스크립트를 선택한다. 기존 공유 nginx의 Tring 경로만 전용 라우터로 연결한다. 라우터는 기존 API prefix와 인증 헤더를 바꾸지 않고 활성 슬롯으로 전달한다. 라우터가 추가하는 비민감 슬롯 헤더로 로컬 및 공개 API의 실제 경로를 확인한다.
 
 배포는 (1) main CI 및 정확 SHA 확인, (2) 비활성 앱 준비·헬스체크, (3) 라우터 설정 검증 및 graceful reload, (4) 공개 ping 및 비인증 요청 거부 검증, (5) 이전 worker drain 후 이전 앱 중지 순서다. 기존 앱은 후보가 건강하다고 확인될 때까지 그대로 서비스한다. drain이 길어지면 기존 앱을 유지해 진행 중인 요청을 강제로 절단하지 않는다. 실패 시 이전 슬롯을 확인·복원하며 확실하지 않으면 pending 마커와 두 슬롯을 유지한다. 공유 PostgreSQL 볼륨·컨테이너는 교체하지 않는다. 동시 앱 버전과 호환되지 않는 DB migration은 자동 적용하지 않고 별도 이관 계획을 검토한다. 자정 공휴일 API 동기화 시간대에는 일시적으로 겹쳐 실행되는 앱의 중복 호출을 피하도록 슬롯 시작을 대기한다.
+
+- 최초 라우터 전환은 `TRING_DEPLOY_SHARED_BASE`에 실제 공유 nginx 외부 경로(예: `http://<OCI-public-ip>/dday`)를 지정해야 한다. localhost는 다른 경로로 응답할 수 있으므로 슬롯 헤더 검증에 사용하지 않는다. HTTPS 공개 경로와 직접 라우터 검증은 유지한다. 최초 nginx 전환은 일시적인 502가 발생할 수 있으므로 정기 배포의 무중단 검증과 구분한다.
+- 초기 전환 실패 시 이전 공개 경로, 앱·DB 상태와 nginx worker drain이 검증된 경우에만 중지된 `tring-router`를 정리하고 라우터 설정을 별도 rollback 디렉터리로 보존한다. pending marker 또는 불확실한 복원 상태가 있으면 재실행하지 않는다.
+- 초기 전환과 리허설은 자동 배포 runner와 동일한 `ubuntu` 운영 계정으로 수행한다. 전체 스크립트를 root로 실행하면 release marker와 compose 파일의 권한이 달라질 수 있다. 공유 nginx 설정 갱신에만 sudo를 사용한다.

@@ -43,7 +43,10 @@ check_http() {
 }
 route_slot() {
     local base=$1 expected=$2
-    curl -fsS --max-time 5 -D - -o /dev/null "$base/ping" | tr -d '\r' | grep -iqx "X-Tring-Slot: $expected"
+    local headers slot
+    headers=$(curl -fsS --max-time 5 -D - -o /dev/null "$base/ping") || return 1
+    slot=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="x-tring-slot:"{print tolower($2)}')
+    [[ "$slot" == "$expected" ]]
 }
 route_ok() {
     check_http "$router_url" && route_slot "$router_url" "$1" &&
@@ -67,7 +70,7 @@ committed=0
 drained() {
     local processes
     for ((i=0; i<45; i++)); do
-        processes=$(docker top tring-router -eo args) || return 1
+        processes=$(docker top tring-router -eo pid,args) || return 1
         # nginx gracefully drains old workers, including requests accepted before reload.
         if [[ "$processes" != *'worker process is shutting down'* ]]; then return 0; fi
         sleep 2
