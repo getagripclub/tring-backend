@@ -1,4 +1,4 @@
-FROM postgres:17-alpine AS build
+FROM postgres:19-alpine AS build
 # Build against the same PostgreSQL distribution/PGXS as the runtime, not Alpine's separate PostgreSQL package.
 RUN apk add --no-cache build-base git
 # pg_cron v1.6.8, pinned to the release's commit.
@@ -9,5 +9,5 @@ RUN git init /src && cd /src \
     && make with_llvm=no \
     && make with_llvm=no DESTDIR=/extension install
 
-FROM postgres:17-alpine
+FROM postgres:19-alpine
 COPY --from=build /extension/ /
