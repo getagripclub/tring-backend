@@ -1,14 +1,20 @@
 package club.getagrip.tring.auth
 
+import club.getagrip.tring.alert.DiscordErrorAlerts
+import club.getagrip.tring.alert.ErrorAlertKind
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
@@ -31,6 +37,9 @@ class AuthEndpointTest(
 ) {
     @field:LocalServerPort
     var port: Int = 0
+
+    @MockitoBean
+    lateinit var alerts: DiscordErrorAlerts
 
     private val http: AuthHttp by lazy { AuthHttp(port) }
     private val mapper = JsonMapper.builder().build()
@@ -125,6 +134,62 @@ class AuthEndpointTest(
         assertThat(http.get("/users/me", another.access).status).isEqualTo(200)
         assertThat(count("account_device")).isEqualTo(4)
         assertThat(count("login_log")).isEqualTo(5)
+    }
+
+    @Test
+    fun `new device registration alerts at ten and above without blocking or re-alerting on reuse`() {
+        val subject = UUID.randomUUID().toString()
+        val first = UUID.randomUUID()
+
+        fun login(
+            installation: UUID,
+            user: String = subject,
+        ): HttpResult =
+            http.post(
+                "/auth/oauth/google",
+                oauthLoginJson(user).dropLast(1) + """, "device":{"installationId":"$installation","platform":"WEB"}}""",
+            )
+
+        assertThat(login(first).status).isEqualTo(200)
+        repeat(8) { assertThat(login(UUID.randomUUID()).status).isEqualTo(200) }
+        assertThat(count("account_device")).isEqualTo(9)
+        assertThat(login(first).status).isEqualTo(200)
+        verify(alerts, never()).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+
+        // A tenth device in another account must not count toward this one.
+        assertThat(login(first, UUID.randomUUID().toString()).status).isEqualTo(200)
+        verify(alerts, never()).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+
+        // If the tenth association rolls back, the warning must not be emitted.
+        jdbc.sql("ALTER TABLE login_log ADD CONSTRAINT test_reject_tenth CHECK (false) NOT VALID").update()
+        try {
+            assertThat(login(UUID.randomUUID()).status).isEqualTo(500)
+            verify(alerts, never()).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+            assertThat(count("account_device")).isEqualTo(10)
+        } finally {
+            jdbc.sql("ALTER TABLE login_log DROP CONSTRAINT test_reject_tenth").update()
+        }
+
+        val pool = Executors.newFixedThreadPool(2)
+        val gate = CyclicBarrier(2)
+        try {
+            val results =
+                List(2) {
+                    pool.submit<HttpResult> {
+                        gate.await(5, TimeUnit.SECONDS)
+                        login(UUID.randomUUID())
+                    }
+                }
+            results.forEach { assertThat(it.get(15, TimeUnit.SECONDS).status).isEqualTo(200) }
+        } finally {
+            pool.shutdownNow()
+        }
+        // Distinct tenth and eleventh devices register even when requests overlap.
+        assertThat(count("account_device")).isEqualTo(12)
+        verify(alerts, times(2)).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+        assertThat(login(first).status).isEqualTo(200)
+        assertThat(count("account_device")).isEqualTo(12)
+        verify(alerts, times(2)).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
     }
 
     @Test
@@ -723,6 +788,9 @@ class AuthEndpointTest(
 class OAuthUnconfiguredProviderTest {
     @field:LocalServerPort
     var port: Int = 0
+
+    @MockitoBean
+    lateinit var alerts: DiscordErrorAlerts
 
     private val http: AuthHttp by lazy { AuthHttp(port) }
 

@@ -182,7 +182,7 @@ class AuthService(
         now: Instant,
     ): StoredUser {
         val current =
-            users.findById(account.userId) ?: throw AuthenticationRequiredException()
+            users.lockById(account.userId) ?: throw AuthenticationRequiredException()
         val nickname =
             if (provider == OAuthProvider.APPLE) {
                 current.nickname

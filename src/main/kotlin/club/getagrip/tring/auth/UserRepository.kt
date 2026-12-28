@@ -25,7 +25,7 @@ class UserRepository(
 ) {
     fun findById(id: UUID): StoredUser? = find(id, lock = false)
 
-    // Serialize refresh rotation and family revocation per account, without blocking FK key-share locks.
+    // Serialize login, device counting, refresh rotation and family revocation without blocking FK key-share locks.
     fun lockById(id: UUID): StoredUser? = find(id, lock = true)
 
     private fun find(
