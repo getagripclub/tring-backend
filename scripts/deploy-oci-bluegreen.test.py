@@ -78,6 +78,8 @@ if args[:2]==["image","inspect"]:
     done()
 if args[0]=="build": done()
 if args[0]=="top":
+    # Real Docker expects a PID column in custom ps output.
+    if args[-2:]!=["-eo","pid,args"]: done(1)
     print("nginx: worker process is shutting down" if scenario=="draining" and d["route"]=="green" else "nginx: worker process")
     done()
 if args[0]=="exec" and args[1]=="tring-router":

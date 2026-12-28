@@ -2,7 +2,9 @@
 # Operator-only one-time topology migration. Never called by the restricted deploy key.
 set -Eeuo pipefail
 umask 077
+[[ $(id -un) == ubuntu ]] || { echo "Run bootstrap as the ubuntu deployment operator (not root); required shared nginx edits use sudo." >&2; exit 1; }
 source /etc/tring-deploy.conf
+shared_base=${TRING_DEPLOY_SHARED_BASE:?Set the externally routed shared nginx Tring base URL}
 cd "$TRING_DEPLOY_RELEASE_DIR"
 exec 9>.app-deploy.lock
 flock -n 9 || { echo 'Deployment running.' >&2; exit 1; }
@@ -49,10 +51,15 @@ cleanup() {
         if ((router_started)); then
             # If nginx workers from the router generation still serve requests,
             # preserve the router rather than forcibly closing them.
-            if docker top nginx -eo args | grep -q 'worker process is shutting down'; then
+            if ! workers=$(docker top nginx -eo pid,args) || [[ "$workers" == *'worker process is shutting down'* ]]; then
                 echo 'Nginx workers still draining; retain router and marker.' >&2; exit 90
             fi
             docker stop -t 30 tring-router >/dev/null
+            docker rm tring-router >/dev/null
+            # Preserve diagnostic config without blocking a verified-safe retry.
+            rollback_dir="${TRING_DEPLOY_ROUTER_DIR}.rollback-$(date +%s)"
+            [[ ! -e "$rollback_dir" ]]
+            mv -T "$TRING_DEPLOY_ROUTER_DIR" "$rollback_dir"
         fi
         rm -f -- .app-deploy-pending
     fi
@@ -91,8 +98,12 @@ docker run -d --name tring-router --restart unless-stopped --network tring-pg_ou
     --mount "type=bind,source=$TRING_DEPLOY_ROUTER_DIR,target=/etc/nginx/conf.d,readonly" "$router_image" >/dev/null
 section_ok() {
     local base=$1
-    curl -fsS --max-time 5 -D - -o /dev/null "$base/ping" | tr -d '\r' | grep -iqx 'X-Tring-Slot: blue' &&
-    [[ $(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/users/me") == 401 ]]
+    local headers slot auth
+    headers=$(curl -fsS --max-time 5 -D - -o /dev/null "$base/ping") || return 1
+    slot=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="x-tring-slot:"{print tolower($2)}')
+    if [[ "$slot" != blue ]]; then printf 'Slot check failed for %s (slot=%s)\n' "$base" "${slot:-missing}" >&2; return 1; fi
+    auth=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/users/me") || return 1
+    if [[ "$auth" != 401 ]]; then printf 'Auth check failed for %s (status=%s)\n' "$base" "$auth" >&2; return 1; fi
 }
 ready=0
 for ((i=0; i<30; i++)); do if section_ok http://127.0.0.1:18090; then ready=1; break; fi; sleep 1; done
@@ -105,7 +116,7 @@ docker exec nginx nginx -t >/dev/null 2>&1
 docker exec nginx nginx -s reload >/dev/null 2>&1
 ready=0
 for ((i=0; i<30; i++)); do
-    if section_ok http://127.0.0.1/dday && section_ok "$TRING_DEPLOY_PUBLIC_BASE"; then ready=1; break; fi
+    if section_ok "$shared_base" && section_ok "$TRING_DEPLOY_PUBLIC_BASE"; then ready=1; break; fi
     sleep 1
 done
 ((ready))
