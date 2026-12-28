@@ -1,4 +1,6 @@
-# dday
+# Tring
+
+The application package is `club.getagrip.tring` and configuration uses `tring.*`. Existing documented environment variables remain unchanged; previous direct `dday.*` property overrides are accepted as fallback during the naming transition. The `/ddays` and `/schedules` API contracts, D-Day storage schema and cryptographic associated data remain unchanged. The historical V6 Java migration stays at its original package/path and checksum.
 
 D-Day countdown service. This repository is the Kotlin backend. The application stores data in PostgreSQL 17.
 
@@ -23,19 +25,20 @@ Docker with Compose to run the stack. Use JDK 25 for host-side development and t
 
 ```bash
 cp .env.example .env
-# Set TRING_DB_PASSWORD, JWT_SECRET and TRING_DDAY_KEYRING to independently generated values in .env.
+# Set the three independent DB passwords, JWT_SECRET and TRING_DDAY_KEYRING in .env.
 docker compose up --build -d
 curl -f http://localhost:8080/actuator/health
 ```
 
-The app waits for PostgreSQL and Flyway runs pending migrations at startup. PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md) and [D-Day title encryption rollout](docs/dday-name-encryption.md).
+PostgreSQL starts first; a one-shot role provisioning job and a separate Flyway migration job must succeed before the app starts. The app uses only the restricted runtime role and validates the applied migration history. See [database role separation](docs/database-role-separation.md). PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md) and [D-Day title encryption rollout](docs/dday-name-encryption.md).
 
-For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, and `TRING_DDAY_KEYRING` for a reachable PostgreSQL server, then use `./gradlew bootRun`.
+For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, and `TRING_DDAY_KEYRING` for a reachable PostgreSQL server, then use `./gradlew bootRun` after provisioning and running the separate migration job (the packaged JAR supports `--migrate-db`).
 
 ## Migrations and tests
 
+- New PostgreSQL databases start from `B8__baseline.sql` (the final V8 schema). Existing databases keep their V1–V8 history and ignore B8; never remove or edit historical migrations. Future baselines must be additive and verified against the historical upgrade path.
 - Add schema changes in `src/main/resources/db/migration/V9__description.sql` (or the next unused version). Never edit an applied migration. V6 remains in Kotlin so its previously applied checksum does not change.
-- Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that both apply the same versions and the seeded row survives. PRs have no production database credentials.
+- Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that a fresh B8 baseline and a historical upgrade produce the same application schema, preserve existing migration history, and retain seeded rows. PRs have no production database credentials.
 - The same required build starts the actual Docker Compose image on an isolated stack and verifies Flyway, /actuator/health, and /ping. Run `./scripts/smoke-compose.sh` to repeat locally.
 - The required build also exercises the app deployment guardrails without connecting to production. See the [production deployment guide](docs/production-deploy.md).
 - Run `./scripts/test-postgres.sh` with Docker and JDK 25. It creates and stops its own temporary PostgreSQL container. Alternatively, use `TRING_TEST_DB_URL`, `TRING_TEST_DB_USER`, and `TRING_TEST_DB_PASSWORD` with a disposable server; tests create separate schemas.
@@ -60,7 +63,7 @@ Holidays come from the KASI 특일 정보 API on data.go.kr. Sync calls three op
 
 Rows are upserted on `(locdate, date name)`. The same date and name from more than one operation is stored once. A rest-day row wins, and `isHoliday` is true when any operation says the day is off. `source` records the catalog (`rest`, `national`, or `anniversary`), and `date_kind` is the KASI `dateKind`. The schema is a Flyway migration, and access is Spring JDBC (`JdbcClient`) on PostgreSQL. There is no JPA and no Hibernate, so there is no `hibernate.jdbc.time_zone`. Instants are `TIMESTAMP WITH TIME ZONE` values written as UTC. See [Time](#time).
 
-The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `dday.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
+The data.go.kr service key is the `DATA_GO_KR_SERVICE_KEY` environment variable, bound to `tring.holidays.service-key`. Do not commit a key. The app starts without one: sync is skipped and a warning is logged, so CI and local runs work. Paste the key as issued, either the URL-encoded or the decoded form. It is normalized and encoded once (encoding it twice is API error 30).
 
 ```bash
 export DATA_GO_KR_SERVICE_KEY='your-key'
@@ -75,6 +78,22 @@ export ADMIN_API_TOKEN='a-long-random-token'
 Each KASI call uses a 3 second connect timeout and a 5 second read timeout, and is tried up to 3 times with exponential backoff and jitter. A year that still fails is logged and skipped. Stored rows for that year stay as they are. An operation that returns rows upserts them and removes that operation's stored rows for the year that were not returned. An operation that returns no rows does not change its stored rows.
 
 Each operation is called for the whole year first, without `solMonth`. If that call is rejected, sync requests January through December for that operation.
+
+## API errors
+
+Application errors use an HTTP status and a JSON object with `code`, `message`, and the legacy `error` field (an alias of `message`). Handle specific cases by `code`, not by matching prose. For example, concurrent first sign-ins for the same provider account return one success and one HTTP 409:
+
+```json
+{
+  "code": "ACCOUNT_ALREADY_REGISTERED",
+  "message": "동일 계정의 가입이 이미 완료되었습니다. 다시 로그인해 주세요.",
+  "error": "동일 계정의 가입이 이미 완료되었습니다. 다시 로그인해 주세요."
+}
+```
+
+The rejected transaction rolls back; the client can initiate a new sign-in. Every deliberate error is a concrete subclass of the abstract `ApiException` with its own HTTP status, stable code, and explicit public message; unexpected failures return HTTP 500 with `INTERNAL_SERVER_ERROR` and a generic message. Request validation and routing errors retain their HTTP status (and protocol headers). Authentication/authorization failures remain 401/403. Never pass a raw exception message, rejected value, stack trace, SQL detail, or provider response to an API error.
+
+Clients must fall back to a local generic message if the response is missing, unrecognized, or invalid (including errors produced by the proxy or network); existing clients may continue reading `error`. Only safe, explicitly defined application messages should be displayed.
 
 ## Accounts
 
@@ -112,7 +131,7 @@ The response is `200` and contains `accessToken`, `refreshToken`, `tokenType` (`
 
 `GET /holidays`, `GET /ping`, and `GET /actuator/health` stay public. `POST /admin/**` still uses `ADMIN_API_TOKEN`.
 
-Access tokens are HMAC-SHA256 JWTs. The filter checks the signature and expiry and does not look the token up. Access tokens are not revoked before they expire, and there is no access-token blacklist. Refresh tokens are 32 random bytes. Only their SHA-256 hash is stored. Each refresh revokes the presented token and returns a new one in the same family. Presenting a revoked refresh token again revokes that whole family, so a stolen predecessor cannot keep minting access tokens after the legitimate client has rotated. Refresh one token at a time and replace the stored refresh token on every success. Logout deletes only the refresh token you send. A session on another device keeps its own token.
+Access tokens are HMAC-SHA256 JWTs containing the user UUID (`sub`), login session UUID (`sid`, the existing refresh-token family ID), issuance and expiry, and a unique token ID (`jti`). The filter checks signature, expiry and an indexed database lookup for an active refresh token in that session owned by the subject. Refresh tokens are 32 random bytes; only their SHA-256 hash is stored. Each refresh revokes the presented token and returns a new one in the same family. Reuse of a revoked refresh token or logout revokes that whole family, including any rotated successor, and makes its access JWTs unusable on subsequent authentication checks. Other sessions remain active; no device record or in-memory blacklist is needed. Refresh and logout serialize on the same user row. Refresh one token at a time and replace the stored refresh token on every success. Previously issued access JWTs without `sid` are rejected; a valid existing refresh token can obtain a new JWT without signing in again.
 
 Sessions are stateless. CSRF protection is off because the client sends `Authorization` headers, not cookies.
 
@@ -257,7 +276,7 @@ export JWT_SECRET="$(openssl rand -base64 32)"
 export JWT_ACCESS_TTL=30m
 export JWT_REFRESH_TTL=14d
 export OAUTH_GOOGLE_CLIENT_IDS='google-web-client-id,google-ios-client-id'
-export OAUTH_APPLE_CLIENT_IDS='club.getagrip.dday'
+export OAUTH_APPLE_CLIENT_IDS='club.getagrip.tring'
 export OAUTH_KAKAO_CLIENT_IDS='kakao-rest-api-key'
 export OAUTH_NAVER_CLIENT_IDS='naver-client-id'
 ./gradlew bootRun

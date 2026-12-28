@@ -1,4 +1,4 @@
 spec RefreshRotation.tla
-check INVARIANTS AtMostOneRotation NoActiveChildAfterReuse
+check INVARIANTS AtMostOneRotation NoActiveChildAfterReuse NoActiveChildAfterLogout
 run one caller | Requests={a}
 run same-token race | Requests={a,b,c}

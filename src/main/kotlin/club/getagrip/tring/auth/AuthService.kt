@@ -1,0 +1,218 @@
+package club.getagrip.tring.auth
+
+import club.getagrip.tring.time.StorageClock
+import org.slf4j.LoggerFactory
+import org.springframework.dao.DuplicateKeyException
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Instant
+import java.util.UUID
+
+@Service
+class AuthService(
+    private val users: UserRepository,
+    private val socialAccounts: SocialAccountRepository,
+    private val refreshTokens: RefreshTokenRepository,
+    private val loginSessions: LoginSessions,
+    private val accessTokens: AccessTokens,
+    private val properties: AuthProperties,
+    private val oauthProperties: OAuthProperties,
+    private val identities: OAuthIdentityVerifier,
+    private val clock: StorageClock,
+    transactionManager: PlatformTransactionManager,
+) {
+    private val transactions = TransactionTemplate(transactionManager)
+
+    fun loginWithProvider(
+        provider: OAuthProvider,
+        request: OAuthLoginRequest,
+    ): TokenResponse {
+        if (!oauthProperties.isConfigured(provider)) {
+            throw OAuthProviderNotConfiguredException(provider)
+        }
+        val identity = verify(provider, request)
+        val subject = oauthSubject(identity.providerUserId) ?: throw InvalidOAuthTokenException()
+        val now = clock.instant()
+        return checkNotNull(
+            transactions.execute {
+                val user = findOrCreate(provider, subject, identity, request.name, now)
+                val sessionId = loginSessions.start(user.id, request.device, provider, now)
+                val refresh =
+                    refreshTokens.insert(
+                        userId = user.id,
+                        familyId = sessionId,
+                        expiresAt = now.plus(properties.refreshTtl),
+                        createdAt = now,
+                    )
+                tokenResponse(user, sessionId, refresh)
+            },
+        ) { "oauth login transaction returned null" }
+    }
+
+    // Reuse detection revokes the family and then rejects. That update must commit.
+    @Transactional(noRollbackFor = [InvalidRefreshTokenException::class])
+    fun refresh(rawRefreshToken: String): TokenResponse {
+        val hash = TokenHasher.sha256(rawRefreshToken)
+        val presented = refreshTokens.findUnexpiredByHash(hash, clock.instant()) ?: throw InvalidRefreshTokenException()
+        // A replay of an ancestor must not miss a descendant inserted by a concurrent rotation.
+        val user = users.lockById(presented.userId) ?: throw InvalidRefreshTokenException()
+        val now = clock.instant()
+        // A revoked or expired session is not allowed to mint fresh tokens.
+        if (!loginSessions.isActive(user.id, presented.familyId, now)) {
+            throw InvalidRefreshTokenException()
+        }
+        // Atomically check hash, expiry, and revocation, then consume the valid token.
+        val claimed = refreshTokens.claimActive(hash, now)
+        if (claimed != null) {
+            val issued =
+                refreshTokens.insert(
+                    userId = user.id,
+                    familyId = claimed.familyId,
+                    expiresAt = now.plus(properties.refreshTtl),
+                    createdAt = now,
+                )
+            return tokenResponse(user, claimed.familyId, issued)
+        }
+        val existing = refreshTokens.findUnexpiredByHash(hash, now)
+        if (existing?.revokedAt != null) {
+            loginSessions.revoke(user.id, existing.familyId, now)
+            log.warn("Refresh token reuse detected; revoked the family")
+        }
+        // Expiration is enforced by the claim, independently of asynchronous database cleanup.
+        throw InvalidRefreshTokenException()
+    }
+
+    @Transactional
+    fun logout(rawRefreshToken: String) {
+        val hash = TokenHasher.sha256(rawRefreshToken)
+        val presented = refreshTokens.findUnexpiredByHash(hash, clock.instant()) ?: return
+        // Serialize with rotation/replay, so logout cannot miss a newly inserted descendant.
+        users.lockById(presented.userId) ?: return
+        val now = clock.instant()
+        val existing = refreshTokens.findUnexpiredByHash(hash, now) ?: return
+        loginSessions.revoke(existing.userId, existing.familyId, now)
+    }
+
+    fun authenticate(rawAccessToken: String): UUID? {
+        val identity = accessTokens.verify(rawAccessToken) ?: return null
+        return identity.userId.takeIf {
+            loginSessions.isActive(it, identity.sessionId, clock.instant())
+        }
+    }
+
+    @Transactional(readOnly = true)
+    fun currentUser(): UserResponse {
+        val principal = SecurityContextHolder.getContext().authentication?.principal
+        val userId =
+            principal as? UUID
+                ?: throw AuthenticationRequiredException()
+        val user =
+            users.findById(userId)
+                ?: throw AuthenticationRequiredException()
+        return user.toResponse()
+    }
+
+    private fun verify(
+        provider: OAuthProvider,
+        request: OAuthLoginRequest,
+    ): OAuthIdentity =
+        try {
+            identities.verify(provider, request, oauthProperties.clientIds(provider))
+        } catch (_: OAuthTokenRejectedException) {
+            throw InvalidOAuthTokenException()
+        } catch (ex: OAuthProviderUnavailableException) {
+            log.warn("{} sign-in is unavailable ({})", provider.displayName, ex.javaClass.simpleName)
+            throw OAuthSignInUnavailableException(provider)
+        }
+
+    private fun findOrCreate(
+        provider: OAuthProvider,
+        subject: String,
+        identity: OAuthIdentity,
+        requestedName: String?,
+        now: Instant,
+    ): StoredUser {
+        val email = oauthEmail(identity.email)
+        val providerNickname = oauthNickname(identity.nickname)
+        val existing = socialAccounts.find(provider, subject)
+        if (existing != null) {
+            return updateExisting(provider, existing, email, providerNickname, now)
+        }
+        val nickname =
+            if (provider == OAuthProvider.APPLE) {
+                oauthNickname(requestedName) ?: providerNickname
+            } else {
+                providerNickname
+            }
+        val user =
+            StoredUser(
+                id = UUID.randomUUID(),
+                email = email,
+                nickname = nickname,
+                createdAt = now,
+            )
+        val account =
+            StoredSocialAccount(
+                id = UUID.randomUUID(),
+                userId = user.id,
+                provider = provider.path,
+                providerUserId = subject,
+                createdAt = now,
+                updatedAt = now,
+            )
+        // Registration and session issuance share the same transaction. A duplicate
+        // social account rejects this request and rolls back the new user as well.
+        users.insert(user)
+        try {
+            socialAccounts.insert(account)
+        } catch (_: DuplicateKeyException) {
+            throw AccountAlreadyRegisteredException()
+        }
+        return user
+    }
+
+    private fun updateExisting(
+        provider: OAuthProvider,
+        account: StoredSocialAccount,
+        email: String?,
+        providerNickname: String?,
+        now: Instant,
+    ): StoredUser {
+        val current =
+            users.lockById(account.userId) ?: throw AuthenticationRequiredException()
+        val nickname =
+            if (provider == OAuthProvider.APPLE) {
+                current.nickname
+            } else {
+                providerNickname ?: current.nickname
+            }
+        val updatedEmail = email ?: current.email
+        if (updatedEmail != current.email || nickname != current.nickname) {
+            users.updateProfile(current.id, updatedEmail, nickname)
+        }
+        socialAccounts.touch(account.id, now)
+        return current.copy(email = updatedEmail, nickname = nickname)
+    }
+
+    private fun tokenResponse(
+        user: StoredUser,
+        sessionId: UUID,
+        refreshToken: String,
+    ): TokenResponse =
+        TokenResponse(
+            accessToken = accessTokens.issue(user.id, sessionId),
+            refreshToken = refreshToken,
+            tokenType = "Bearer",
+            expiresIn = properties.accessTtl.toSeconds(),
+            user = user.toResponse(),
+        )
+
+    private fun StoredUser.toResponse(): UserResponse = UserResponse(id = id, email = email, nickname = nickname, createdAt = createdAt)
+
+    private companion object {
+        val log = LoggerFactory.getLogger(AuthService::class.java)
+    }
+}

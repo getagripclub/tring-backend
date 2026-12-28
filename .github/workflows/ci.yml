@@ -49,7 +49,7 @@ jobs:
         run: |
           path=src/main/resources/db/migration
           changed=$(git diff --name-only --no-renames --diff-filter=MDRT "$BASE_SHA" HEAD -- \
-            "$path/V*__*.sql" src/main/kotlin/club/getagrip/dday/time/UtcTimestampMigration.kt)
+            "$path/V*__*.sql" "$path/B*__*.sql" src/main/kotlin/club/getagrip/dday/time/UtcTimestampMigration.kt)
           if [[ -n "$changed" ]]; then
             printf '%s\n' 'Add a new Flyway version instead of changing existing migrations:' "$changed" >&2
             exit 1
@@ -72,6 +72,12 @@ jobs:
         env:
           TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
         run: ./gradlew build --no-daemon
+      - name: Rehearse DB role transfer with the packaged app
+        timeout-minutes: 5
+        run: ./scripts/test-db-role-transition.sh
       - name: Smoke test the Docker Compose stack
         timeout-minutes: 12
         run: ./scripts/smoke-compose.sh
+      - name: Smoke test pg_cron refresh-token retention
+        timeout-minutes: 5
+        run: bash scripts/test-refresh-token-cron.sh

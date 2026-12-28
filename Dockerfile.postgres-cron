@@ -1,0 +1,13 @@
+FROM postgres:17-alpine AS build
+# Build against the same PostgreSQL distribution/PGXS as the runtime, not Alpine's separate PostgreSQL package.
+RUN apk add --no-cache build-base git
+# pg_cron v1.6.8, pinned to the release's commit.
+RUN git init /src && cd /src \
+    && git fetch --depth 1 https://github.com/citusdata/pg_cron.git 5cedfa472ccc83567aa23ec645925ed8489a7797 \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "5cedfa472ccc83567aa23ec645925ed8489a7797" \
+    && make with_llvm=no \
+    && make with_llvm=no DESTDIR=/extension install
+
+FROM postgres:17-alpine
+COPY --from=build /extension/ /

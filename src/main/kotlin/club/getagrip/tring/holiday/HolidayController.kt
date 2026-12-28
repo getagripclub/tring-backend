@@ -1,0 +1,93 @@
+package club.getagrip.tring.holiday
+
+import club.getagrip.tring.auth.BEARER_SCHEME
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonProperty
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import java.time.LocalDate
+
+data class HolidayResponse(
+    val date: LocalDate,
+    val name: String,
+    @get:JsonProperty("isHoliday")
+    @param:JsonProperty("isHoliday")
+    val isHoliday: Boolean,
+)
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
+data class HolidayYearSyncResponse(
+    val year: Int,
+    val status: String,
+    val count: Int,
+    val error: String? = null,
+)
+
+data class HolidaySyncReport(
+    val years: List<HolidayYearSyncResponse>,
+)
+
+@RestController
+@Tag(name = "Holidays")
+class HolidayController(
+    private val queries: HolidayQueryService,
+    private val syncService: HolidaySyncService,
+) {
+    @GetMapping("/holidays")
+    @Operation(summary = "List Korean public rest days stored for a year")
+    fun list(
+        @RequestParam year: Int,
+        @RequestParam(required = false) month: Int?,
+    ): List<HolidayResponse> {
+        validateYear(year)
+        if (month != null && month !in 1..12) {
+            throw InvalidCalendarPeriodException(listOf(CalendarPeriodProblem.MONTH_OUT_OF_RANGE))
+        }
+        return queries.listPublicHolidays(year, month).map { it.toResponse() }
+    }
+
+    @PostMapping("/admin/holidays/sync")
+    @Operation(
+        summary = "Sync Korean public holidays",
+        description = "Requires Authorization: Bearer ADMIN_API_TOKEN. A user access JWT is not accepted.",
+    )
+    @SecurityRequirement(name = BEARER_SCHEME)
+    fun sync(
+        @RequestParam(required = false) year: Int?,
+    ): HolidaySyncReport {
+        val results =
+            if (year == null) {
+                syncService.syncUpcomingYears()
+            } else {
+                validateYear(year)
+                listOf(syncService.syncYear(year))
+            }
+        return HolidaySyncReport(results.map { it.toResponse() })
+    }
+
+    private fun validateYear(year: Int) {
+        if (year !in HOLIDAY_YEAR_MIN..HOLIDAY_YEAR_MAX) {
+            throw InvalidCalendarPeriodException(listOf(CalendarPeriodProblem.YEAR_OUT_OF_RANGE))
+        }
+    }
+}
+
+private fun HolidayYearSync.toResponse(): HolidayYearSyncResponse =
+    HolidayYearSyncResponse(
+        year = year,
+        status = status.name.lowercase(),
+        count = count,
+        error = error,
+    )
+
+private fun KoreanHoliday.toResponse(): HolidayResponse =
+    HolidayResponse(
+        date = observedOn(),
+        name = dateName,
+        isHoliday = isHoliday,
+    )
