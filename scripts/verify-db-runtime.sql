@@ -22,6 +22,8 @@ BEGIN
         'DROP TABLE public.dday',
         'TRUNCATE public.dday',
         'DELETE FROM public.flyway_schema_history',
+        'DELETE FROM public.admin_alert',
+        'UPDATE public.admin_alert SET kind = ''changed''',
         'UPDATE public.flyway_schema_history SET success = false',
         'SET ROLE tring_migration',
         'SET ROLE tring',
@@ -48,4 +50,13 @@ DO $$ BEGIN
     END IF;
 END $$;
 DELETE FROM public.dday WHERE id = '00000000-0000-0000-0000-000000000002';
+INSERT INTO public.admin_alert (id, kind, occurred_at, delivery_status)
+VALUES ('00000000-0000-0000-0000-000000000003', 'HTTP_5XX', now(), 'PENDING');
+UPDATE public.admin_alert SET delivery_status = 'SENT', finished_at = now()
+WHERE id = '00000000-0000-0000-0000-000000000003';
+DO $$ BEGIN
+    IF (SELECT delivery_status FROM public.admin_alert WHERE id = '00000000-0000-0000-0000-000000000003') <> 'SENT' THEN
+        RAISE EXCEPTION 'Runtime alert history write failed';
+    END IF;
+END $$;
 ROLLBACK;

@@ -36,6 +36,6 @@ GRANT USAGE ON SCHEMA public TO tring_app;
 SELECT format('ALTER TABLE public.%I OWNER TO tring_migration', relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND c.relkind = 'r'
-AND c.relname IN ('holiday', 'app_user', 'social_account', 'refresh_token', 'dday', 'flyway_schema_history')
+AND c.relname IN ('holiday', 'app_user', 'social_account', 'refresh_token', 'dday', 'flyway_schema_history', 'admin_alert')
 AND c.relowner <> 'tring_migration'::regrole \gexec
 COMMIT;
