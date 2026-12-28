@@ -31,7 +31,7 @@ SQL
     echo 'SET ROLE tring_migration;'
     cat src/main/resources/db/migration/B8__baseline.sql
     echo 'BEGIN;'
-    cat src/main/resources/db/migration/V9__refresh_token_cleanup.sql
+    cat src/main/resources/db/migration/V10__refresh_token_cleanup.sql
     echo 'COMMIT; RESET ROLE;'
 } | sql
 sql < scripts/provision-refresh-token-cron.sql
@@ -76,10 +76,10 @@ for attempt in {1..30}; do
 done
 # Validate both surviving rows, not just the count.
 echo "DO \$\$ BEGIN IF (SELECT array_agg(token_hash ORDER BY token_hash) FROM public.refresh_token) IS DISTINCT FROM ARRAY['test-live','test-revoked-unexpired']::varchar[] THEN RAISE EXCEPTION 'Unexpected survivors'; END IF; END \$\$;" | sql
-# Upgrade a populated V9 database, preserving legacy active family IDs without invented login events.
+# Upgrade a populated V10 database, preserving legacy active family IDs without invented login events.
 {
     echo 'SET ROLE tring_migration; BEGIN;'
-    cat src/main/resources/db/migration/V10__device_login_session_and_log.sql
+    cat src/main/resources/db/migration/V11__device_login_session_and_log.sql
     echo 'COMMIT; RESET ROLE;'
 } | sql
 sql < scripts/provision-refresh-token-cron.sql
@@ -87,7 +87,7 @@ sql < scripts/provision-refresh-token-cron.sql
 sql <<'SQL'
 DO $$ BEGIN
     IF (SELECT count(*) FROM public.login_session) <> 1 OR (SELECT count(*) FROM public.login_log) <> 0 THEN
-        RAISE EXCEPTION 'V10 failed to preserve legacy session without creating history';
+        RAISE EXCEPTION 'V11 failed to preserve legacy session without creating history';
     END IF;
     IF (SELECT count(*) FROM cron.job WHERE username='tring_token_cleanup') <> 3 THEN
         RAISE EXCEPTION 'Expected exactly three named jobs';

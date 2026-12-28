@@ -1,4 +1,4 @@
--- Run only as the dedicated database administrator, following the V9 migration.
+-- Run only as the dedicated database administrator, following the V10 migration.
 \set ON_ERROR_STOP on
 BEGIN;
 DO $$
@@ -10,7 +10,7 @@ BEGIN
         OR current_setting('cron.timezone', true) IS DISTINCT FROM 'Asia/Seoul'
         OR to_regprocedure('public.cleanup_expired_refresh_tokens()') IS NULL
     THEN
-        RAISE EXCEPTION 'Expected the dedicated Tring database, administrator, pg_cron preload/background workers/timezone and V9';
+        RAISE EXCEPTION 'Expected the dedicated Tring database, administrator, pg_cron preload/background workers/timezone and V10';
     END IF;
 END $$;
 
@@ -40,7 +40,7 @@ GRANT CONNECT ON DATABASE tring TO tring_token_cleanup;
 GRANT USAGE ON SCHEMA public, cron TO tring_token_cleanup;
 GRANT EXECUTE ON FUNCTION public.cleanup_expired_refresh_tokens() TO tring_token_cleanup;
 
--- Mixed deployments may provision V9 before V10. Grant the additional bounded function only when installed.
+-- Mixed deployments may provision V10 before V11. Grant the additional bounded function only when installed.
 SELECT to_regprocedure('public.cleanup_expired_login_history()') IS NOT NULL AS has_login_history \gset
 \if :has_login_history
 DO $$
