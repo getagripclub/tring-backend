@@ -52,15 +52,19 @@ class RefreshTokenRepository(
         return raw
     }
 
-    fun findByHash(tokenHash: String): RefreshTokenRow? =
+    fun findUnexpiredByHash(
+        tokenHash: String,
+        now: Instant,
+    ): RefreshTokenRow? =
         jdbc
             .sql(
                 """
                 SELECT user_id, family_id, expires_at, revoked_at
                 FROM refresh_token
-                WHERE token_hash = :tokenHash
+                WHERE token_hash = :tokenHash AND expires_at > :now
                 """.trimIndent(),
             ).param("tokenHash", tokenHash)
+            .param("now", instants.bind(now))
             .query { rs, _ -> rs.toRow() }
             .optional()
             .orElse(null)
@@ -90,7 +94,7 @@ class RefreshTokenRepository(
     fun claimActive(
         tokenHash: String,
         now: Instant,
-    ): Boolean =
+    ): RefreshTokenRow? =
         jdbc
             .sql(
                 """
@@ -99,10 +103,13 @@ class RefreshTokenRepository(
                 WHERE token_hash = :tokenHash
                   AND revoked_at IS NULL
                   AND expires_at > :now
+                RETURNING user_id, family_id, expires_at, revoked_at
                 """.trimIndent(),
             ).param("tokenHash", tokenHash)
             .param("now", instants.bind(now))
-            .update() == 1
+            .query { rs, _ -> rs.toRow() }
+            .optional()
+            .orElse(null)
 
     fun revokeFamily(
         familyId: UUID,
@@ -118,13 +125,6 @@ class RefreshTokenRepository(
                 """.trimIndent(),
             ).param("familyId", familyId)
             .param("now", instants.bind(now))
-            .update()
-    }
-
-    fun deleteByHash(tokenHash: String) {
-        jdbc
-            .sql("DELETE FROM refresh_token WHERE token_hash = :tokenHash")
-            .param("tokenHash", tokenHash)
             .update()
     }
 

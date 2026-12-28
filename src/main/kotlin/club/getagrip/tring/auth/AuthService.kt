@@ -55,37 +55,40 @@ class AuthService(
     @Transactional(noRollbackFor = [InvalidRefreshTokenException::class])
     fun refresh(rawRefreshToken: String): TokenResponse {
         val hash = TokenHasher.sha256(rawRefreshToken)
-        val presented = refreshTokens.findByHash(hash) ?: throw InvalidRefreshTokenException()
+        val presented = refreshTokens.findUnexpiredByHash(hash, clock.instant()) ?: throw InvalidRefreshTokenException()
         // A replay of an ancestor must not miss a descendant inserted by a concurrent rotation.
         val user = users.lockById(presented.userId) ?: throw InvalidRefreshTokenException()
         val now = clock.instant()
-        if (refreshTokens.claimActive(hash, now)) {
-            val existing = refreshTokens.findByHash(hash) ?: throw InvalidRefreshTokenException()
+        // Atomically check hash, expiry, and revocation, then consume the valid token.
+        val claimed = refreshTokens.claimActive(hash, now)
+        if (claimed != null) {
             val issued =
                 refreshTokens.insert(
                     userId = user.id,
-                    familyId = existing.familyId,
+                    familyId = claimed.familyId,
                     expiresAt = now.plus(properties.refreshTtl),
                     createdAt = now,
                 )
-            return tokenResponse(user, existing.familyId, issued)
+            return tokenResponse(user, claimed.familyId, issued)
         }
-        val existing = refreshTokens.findByHash(hash)
+        val existing = refreshTokens.findUnexpiredByHash(hash, now)
         if (existing?.revokedAt != null) {
             refreshTokens.revokeFamily(existing.familyId, now)
             log.warn("Refresh token reuse detected; revoked the family")
-        } else if (existing != null) {
-            refreshTokens.deleteByHash(hash)
         }
+        // Expiration is enforced by the claim, independently of asynchronous database cleanup.
         throw InvalidRefreshTokenException()
     }
 
     @Transactional
     fun logout(rawRefreshToken: String) {
-        val presented = refreshTokens.findByHash(TokenHasher.sha256(rawRefreshToken)) ?: return
+        val hash = TokenHasher.sha256(rawRefreshToken)
+        val presented = refreshTokens.findUnexpiredByHash(hash, clock.instant()) ?: return
         // Serialize with rotation/replay, so logout cannot miss a newly inserted descendant.
         users.lockById(presented.userId) ?: return
-        refreshTokens.revokeFamily(presented.familyId, clock.instant())
+        val now = clock.instant()
+        val existing = refreshTokens.findUnexpiredByHash(hash, now) ?: return
+        refreshTokens.revokeFamily(existing.familyId, now)
     }
 
     fun authenticate(rawAccessToken: String): UUID? {

@@ -527,6 +527,68 @@ class AuthEndpointTest(
         assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
     }
 
+    @Test
+    fun `cleanup removes expired ancestors without affecting a live successor`() {
+        val subject = "cleanup-${UUID.randomUUID()}"
+        val first = session(subject = subject)
+        val sibling = session(subject = subject)
+        val rotated = open(http.post("/auth/refresh", token(first.refresh)))
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE token_hash = :hash")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("hash", TokenHasher.sha256(first.refresh))
+            .update()
+
+        // Replaying an expired token is rejected even before the cron job runs.
+        assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
+        assertThat(cleanup()).isEqualTo(1)
+        assertThat(count("refresh_token")).isEqualTo(2)
+        assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
+        assertThat(http.get("/users/me", sibling.access).status).isEqualTo(200)
+    }
+
+    @Test
+    fun `expiration rejects a token even before scheduled deletion`() {
+        val expired = session()
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE token_hash = :hash")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("hash", TokenHasher.sha256(expired.refresh))
+            .update()
+        val result = http.post("/auth/refresh", token(expired.refresh))
+        assertThat(result.status).isEqualTo(401)
+        assertThat(mapper.readTree(result.body).path("code").asString()).isEqualTo("INVALID_REFRESH_TOKEN")
+        assertThat(count("refresh_token")).isEqualTo(1)
+        assertThat(cleanup()).isEqualTo(1)
+        assertThat(http.post("/auth/refresh", token(expired.refresh)).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `cleanup skips expired rows locked by an in-flight transaction`() {
+        val expired = session()
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE token_hash = :hash")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("hash", TokenHasher.sha256(expired.refresh))
+            .update()
+
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("SELECT id FROM refresh_token WHERE token_hash = ? FOR UPDATE").use { statement ->
+                statement.setString(1, TokenHasher.sha256(expired.refresh))
+                statement.executeQuery().use { assertThat(it.next()).isTrue() }
+            }
+            assertThat(cleanup()).isZero()
+            assertThat(count("refresh_token")).isEqualTo(1)
+            connection.commit()
+        }
+        assertThat(cleanup()).isEqualTo(1)
+    }
+
+    private fun cleanup(): Long = jdbc.sql("SELECT cleanup_expired_refresh_tokens()").query(Long::class.java).single()
+
     private fun token(refresh: String): String = """{"refreshToken":"$refresh"}"""
 
     private fun session(

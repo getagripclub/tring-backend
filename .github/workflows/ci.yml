@@ -78,3 +78,6 @@ jobs:
       - name: Smoke test the Docker Compose stack
         timeout-minutes: 12
         run: ./scripts/smoke-compose.sh
+      - name: Smoke test pg_cron refresh-token retention
+        timeout-minutes: 5
+        run: bash scripts/test-refresh-token-cron.sh
