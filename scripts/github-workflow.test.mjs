@@ -171,3 +171,20 @@ test('trusted manual and issue rechecks skip drafts without writing a failed sta
   };
   assert.equal(await verify(fake, { issue: { number: 42 } }, {}), true);
 });
+
+test('only the verified Dependabot identity in the same repository is exempt from the human template', () => {
+  const bot = request({
+    user: { id: 49699333, login: 'dependabot[bot]', type: 'Bot' },
+    body: 'Bumps a dependency',
+    head: { ref: 'dependabot/gradle/example-1.2.3', repo, sha: 'test-sha' },
+  });
+  assert.equal(validate(bot, undefined), null);
+  for (const invalid of [
+    { ...bot, user: { ...bot.user, id: 42 } },
+    { ...bot, user: { ...bot.user, type: 'User' } },
+    { ...bot, user: { ...bot.user, login: 'other[bot]' } },
+    { ...bot, head: { ...bot.head, repo: { full_name: 'external/tring' } } },
+    { ...bot, head: { ...bot.head, ref: 'feature/dependabot' } },
+    { ...bot, draft: true },
+  ]) assert.ok(validate(invalid, undefined));
+});
