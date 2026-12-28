@@ -61,12 +61,19 @@ class AuthController(
 
     @PostMapping("/auth/refresh")
     @Operation(summary = "Rotate the refresh token and issue a new access token")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "New access and refresh tokens."),
+            ApiResponse(responseCode = "400", description = "Missing or malformed request body."),
+            ApiResponse(responseCode = "401", description = "Refresh token is unknown, expired, or revoked."),
+        ],
+    )
     fun refresh(
         @Valid @RequestBody request: RefreshTokenRequest,
     ): TokenResponse = authService.refresh(request.refreshToken)
 
     @PostMapping("/auth/logout")
-    @Operation(summary = "Delete the presented refresh token")
+    @Operation(summary = "Revoke the presented login session")
     fun logout(
         @Valid @RequestBody request: RefreshTokenRequest,
     ): ResponseEntity<Void> {

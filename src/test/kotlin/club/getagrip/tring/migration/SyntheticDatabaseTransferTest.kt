@@ -49,10 +49,16 @@ class SyntheticDatabaseTransferTest {
         }
         // H2 is closed at this point. A file copy is unsafe while the DB is open.
         Files.copy(temp.resolve("source.mv.db"), temp.resolve("source-rollback.mv.db"))
-        val destination = flyway(target, "tring", password)
-        destination.migrate()
-        destination.validate()
-        assertThat(destination.info().applied().mapNotNull { it.version?.version })
+        val baseline =
+            Flyway
+                .configure()
+                .dataSource(target, "tring", password)
+                .target("8")
+                .javaMigrations(UtcTimestampMigration())
+                .load()
+        baseline.migrate()
+        baseline.validate()
+        assertThat(baseline.info().applied().mapNotNull { it.version?.version })
             .containsExactly("8")
 
         val expected =
@@ -64,6 +70,10 @@ class SyntheticDatabaseTransferTest {
                 DriverManager.getConnection(target, "tring", password).use { copy(source, it) }
                 data
             }
+        val destination = flyway(target, "tring", password)
+        destination.migrate()
+        destination.validate()
+        assertThat(destination.info().applied().mapNotNull { it.version?.version }).containsExactly("8", "9", "10")
         DriverManager.getConnection(target, "tring", password).use {
             assertThat(snapshot(it)).isEqualTo(expected)
             verifyConstraints(it)

@@ -28,7 +28,11 @@ object DatabaseMigration {
                 // Explicit list: new tables must have their required grants reviewed.
                 statement.execute("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, tring_app")
                 statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.dday, public.holiday, public.refresh_token TO tring_app")
-                statement.execute("GRANT SELECT, INSERT, UPDATE ON public.app_user, public.social_account TO tring_app")
+                statement.execute(
+                    "GRANT SELECT, INSERT, UPDATE ON public.app_user, public.social_account, public.device, public.account_device, public.login_session TO tring_app",
+                )
+                statement.execute("GRANT SELECT, INSERT ON public.login_log TO tring_app")
+                statement.execute("GRANT USAGE ON TYPE public.device_platform TO tring_app")
                 statement.execute("GRANT SELECT ON public.flyway_schema_history TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.admin_alert TO tring_app")
                 statement.execute("GRANT UPDATE (delivery_status, finished_at) ON public.admin_alert TO tring_app")

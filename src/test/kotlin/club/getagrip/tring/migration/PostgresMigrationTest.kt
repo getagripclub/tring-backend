@@ -148,6 +148,11 @@ class PostgresMigrationTest {
             FROM information_schema.columns
             WHERE table_schema = current_schema() AND table_name <> 'flyway_schema_history'
             UNION ALL
+            SELECT concat_ws('|', 'enum', t.typname, e.enumsortorder, e.enumlabel)
+            FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
+            JOIN pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = current_schema()
+            UNION ALL
             SELECT concat_ws('|', 'constraint', c.relname, con.conname, pg_get_constraintdef(con.oid))
             FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace

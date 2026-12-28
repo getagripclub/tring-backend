@@ -22,6 +22,8 @@ BEGIN
         'DROP TABLE public.dday',
         'TRUNCATE public.dday',
         'DELETE FROM public.flyway_schema_history',
+        'UPDATE public.login_log SET logged_in_at = now()',
+        'DELETE FROM public.login_log',
         'DELETE FROM public.admin_alert',
         'UPDATE public.admin_alert SET kind = ''changed''',
         'UPDATE public.flyway_schema_history SET success = false',
@@ -57,6 +59,20 @@ WHERE id = '00000000-0000-0000-0000-000000000003';
 DO $$ BEGIN
     IF (SELECT delivery_status FROM public.admin_alert WHERE id = '00000000-0000-0000-0000-000000000003') <> 'SENT' THEN
         RAISE EXCEPTION 'Runtime alert history write failed';
+    END IF;
+END $$;
+INSERT INTO public.device (id, installation_id, platform, created_at, last_login_at)
+VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000005', 'WEB', now(), now());
+INSERT INTO public.account_device (user_id, device_id, linked_at, last_login_at)
+VALUES ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000004', now(), now());
+INSERT INTO public.login_session (id, user_id, device_id, created_at)
+VALUES ('00000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000004', now());
+INSERT INTO public.login_log (id, user_id, session_id, provider, logged_in_at)
+VALUES ('00000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000006', 'google', now());
+UPDATE public.account_device SET last_login_at = now() WHERE device_id = '00000000-0000-0000-0000-000000000004';
+DO $$ BEGIN
+    IF (SELECT count(*) FROM public.login_log WHERE id = '00000000-0000-0000-0000-000000000007') <> 1 THEN
+        RAISE EXCEPTION 'Runtime login history write failed';
     END IF;
 END $$;
 ROLLBACK;

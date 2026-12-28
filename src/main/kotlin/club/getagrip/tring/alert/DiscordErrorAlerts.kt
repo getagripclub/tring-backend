@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
 enum class ErrorAlertKind(
     val description: String,
 ) {
+    DEVICE_REGISTRATION_THRESHOLD("한 계정에 등록된 디바이스가 10대 이상입니다. 신규 디바이스 등록이 발생했습니다."),
     HTTP_5XX("서버 API에서 5xx 응답이 발생했어요."),
     HOLIDAY_SYNC("정기 공휴일 동기화가 실패했어요."),
     DDAY_NAME_BACKFILL("일정 제목 암호화 이관에 실패했어요."),

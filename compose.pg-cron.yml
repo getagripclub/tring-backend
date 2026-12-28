@@ -1,0 +1,35 @@
+# Opt-in: docker compose -f compose.yml -f compose.pg-cron.yml up --build
+# Existing production volumes require a reviewed DB restart/cutover, not an app-only deploy.
+services:
+  db:
+    image: ${COMPOSE_PROJECT_NAME:-tring}-postgres-cron
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres-cron
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_cron
+      - -c
+      - cron.database_name=tring
+      - -c
+      - cron.use_background_workers=on
+      - -c
+      - cron.timezone=Asia/Seoul
+  provision-refresh-cleanup:
+    image: postgres:17-alpine
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: db
+      PGDATABASE: tring
+      PGUSER: tring
+      PGPASSWORD: ${TRING_DB_ADMIN_PASSWORD:?Set TRING_DB_ADMIN_PASSWORD in .env}
+    volumes:
+      - ./scripts/provision-refresh-token-cron.sql:/provision-refresh-token-cron.sql:ro
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/provision-refresh-token-cron.sql"]
+  app:
+    depends_on:
+      provision-refresh-cleanup:
+        condition: service_completed_successfully

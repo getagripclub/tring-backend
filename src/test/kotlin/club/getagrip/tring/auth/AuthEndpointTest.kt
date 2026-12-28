@@ -1,14 +1,20 @@
 package club.getagrip.tring.auth
 
+import club.getagrip.tring.alert.DiscordErrorAlerts
+import club.getagrip.tring.alert.ErrorAlertKind
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
@@ -32,6 +38,9 @@ class AuthEndpointTest(
     @field:LocalServerPort
     var port: Int = 0
 
+    @MockitoBean
+    lateinit var alerts: DiscordErrorAlerts
+
     private val http: AuthHttp by lazy { AuthHttp(port) }
     private val mapper = JsonMapper.builder().build()
 
@@ -41,6 +50,7 @@ class AuthEndpointTest(
         jdbc.sql("DELETE FROM refresh_token").update()
         jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
+        jdbc.sql("DELETE FROM device").update()
     }
 
     @Test
@@ -83,6 +93,163 @@ class AuthEndpointTest(
         assertThat(profile.path("nickname").asString()).isEqualTo("Ada")
         assertThat(profile.path("id").asString()).isEqualTo(session.path("user").path("id").asString())
         assertThat(userColumns()).doesNotContain("password_hash").contains("nickname", "email")
+    }
+
+    @Test
+    fun `database device platform is an enum with only supported values`() {
+        assertThat(
+            jdbc.sql("SELECT enum_range(NULL::device_platform)::text").query(String::class.java).single(),
+        ).isEqualTo("{WEB,IOS,ANDROID}")
+        assertThat(
+            jdbc
+                .sql(
+                    "SELECT udt_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'device' AND column_name = 'platform'",
+                ).query(String::class.java)
+                .single(),
+        ).isEqualTo("device_platform")
+        assertThatThrownBy {
+            jdbc.sql("SELECT CAST('DESKTOP' AS device_platform)").query(String::class.java).single()
+        }.isInstanceOf(DataAccessException::class.java)
+    }
+
+    @Test
+    fun `devices are shared by installation but account connections and sessions stay scoped to the user`() {
+        val installation = UUID.randomUUID()
+        val subject = UUID.randomUUID().toString()
+
+        fun login(
+            user: String,
+            platform: String,
+        ): Session =
+            open(
+                http.post(
+                    "/auth/oauth/google",
+                    oauthLoginJson(user).dropLast(1) + """, "device":{"installationId":"$installation","platform":"$platform"}}""",
+                ),
+            )
+        val first = login(subject, "ANDROID")
+        val second = login(subject, "ANDROID")
+        login(subject, "IOS")
+        login(subject, "WEB")
+        val another = login(UUID.randomUUID().toString(), "ANDROID")
+        assertThat(count("device")).isEqualTo(3)
+        assertThat(count("account_device")).isEqualTo(4)
+        assertThat(
+            jdbc
+                .sql(
+                    "SELECT COUNT(*) FROM account_device GROUP BY device_id ORDER BY count(*) DESC LIMIT 1",
+                ).query(Long::class.java)
+                .single(),
+        ).isEqualTo(2)
+        assertThat(count("login_session")).isEqualTo(5)
+        assertThat(count("login_log")).isEqualTo(5)
+        assertThat(jdbc.sql("SELECT count(*) FROM login_session WHERE device_id IS NOT NULL").query(Long::class.java).single()).isEqualTo(5)
+        val rotated = open(http.post("/auth/refresh", token(first.refresh)))
+        assertThat(count("login_log")).isEqualTo(5)
+        assertThat(http.post("/auth/logout", token(rotated.refresh)).status).isEqualTo(204)
+        assertThat(http.get("/users/me", second.access).status).isEqualTo(200)
+        assertThat(http.get("/users/me", another.access).status).isEqualTo(200)
+        assertThat(count("account_device")).isEqualTo(4)
+        assertThat(count("login_log")).isEqualTo(5)
+    }
+
+    @Test
+    fun `new device registration alerts at ten and above without blocking or re-alerting on reuse`() {
+        val subject = UUID.randomUUID().toString()
+        val first = UUID.randomUUID()
+
+        fun login(
+            installation: UUID,
+            user: String = subject,
+        ): HttpResult =
+            http.post(
+                "/auth/oauth/google",
+                oauthLoginJson(user).dropLast(1) + """, "device":{"installationId":"$installation","platform":"WEB"}}""",
+            )
+
+        assertThat(login(first).status).isEqualTo(200)
+        repeat(8) { assertThat(login(UUID.randomUUID()).status).isEqualTo(200) }
+        assertThat(count("account_device")).isEqualTo(9)
+        assertThat(login(first).status).isEqualTo(200)
+        verify(alerts, never()).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+
+        // A tenth device in another account must not count toward this one.
+        assertThat(login(first, UUID.randomUUID().toString()).status).isEqualTo(200)
+        verify(alerts, never()).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+
+        // If the tenth association rolls back, the warning must not be emitted.
+        jdbc.sql("ALTER TABLE login_log ADD CONSTRAINT test_reject_tenth CHECK (false) NOT VALID").update()
+        try {
+            assertThat(login(UUID.randomUUID()).status).isEqualTo(500)
+            verify(alerts, never()).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+            assertThat(count("account_device")).isEqualTo(10)
+        } finally {
+            jdbc.sql("ALTER TABLE login_log DROP CONSTRAINT test_reject_tenth").update()
+        }
+
+        val pool = Executors.newFixedThreadPool(2)
+        val gate = CyclicBarrier(2)
+        try {
+            val results =
+                List(2) {
+                    pool.submit<HttpResult> {
+                        gate.await(5, TimeUnit.SECONDS)
+                        login(UUID.randomUUID())
+                    }
+                }
+            results.forEach { assertThat(it.get(15, TimeUnit.SECONDS).status).isEqualTo(200) }
+        } finally {
+            pool.shutdownNow()
+        }
+        // Distinct tenth and eleventh devices register even when requests overlap.
+        assertThat(count("account_device")).isEqualTo(12)
+        verify(alerts, times(2)).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+        assertThat(login(first).status).isEqualTo(200)
+        assertThat(count("account_device")).isEqualTo(12)
+        verify(alerts, times(2)).notify(ErrorAlertKind.DEVICE_REGISTRATION_THRESHOLD)
+    }
+
+    @Test
+    fun `login history insertion failure rolls back registration and session`() {
+        // This disposable test schema rejects the history write in the successful login transaction.
+        jdbc.sql("ALTER TABLE login_log ADD CONSTRAINT test_reject_history CHECK (false)").update()
+        try {
+            val install = UUID.randomUUID()
+            val subject = UUID.randomUUID().toString()
+            val failed =
+                http.post(
+                    "/auth/oauth/google",
+                    oauthLoginJson(subject).dropLast(1) + """, "device":{"installationId":"$install","platform":"WEB"}}""",
+                )
+            assertThat(failed.status).isEqualTo(500)
+            listOf("app_user", "social_account", "device", "account_device", "login_session", "login_log", "refresh_token").forEach {
+                assertThat(count(it)).describedAs(it).isZero()
+            }
+        } finally {
+            jdbc.sql("ALTER TABLE login_log DROP CONSTRAINT test_reject_history").update()
+        }
+    }
+
+    @Test
+    fun `legacy and invalid requests do not fabricate device identities`() {
+        session()
+        assertThat(count("device")).isZero()
+        assertThat(count("account_device")).isZero()
+        assertThat(count("login_session")).isEqualTo(1)
+        assertThat(count("login_log")).isEqualTo(1)
+        val install = UUID.randomUUID()
+        assertThat(
+            http.post("/auth/oauth/google", """{"token":"invalid","device":{"installationId":"$install","platform":"IOS"}}""").status,
+        ).isEqualTo(401)
+        assertThat(
+            http.post("/auth/oauth/google", """{"token":"valid","device":{"installationId":"not-a-uuid","platform":"IOS"}}""").status,
+        ).isEqualTo(400)
+        assertThat(
+            http.post("/auth/oauth/google", """{"token":"valid","device":{"installationId":"$install","platform":"DESKTOP"}}""").status,
+        ).isEqualTo(400)
+        assertThat(count("device")).isZero()
+        assertThat(count("account_device")).isZero()
+        assertThat(count("login_log")).isEqualTo(1)
     }
 
     @Test
@@ -527,6 +694,68 @@ class AuthEndpointTest(
         assertThat(http.get("/swagger-ui/index.html").status).isEqualTo(404)
     }
 
+    @Test
+    fun `cleanup removes expired ancestors without affecting a live successor`() {
+        val subject = "cleanup-${UUID.randomUUID()}"
+        val first = session(subject = subject)
+        val sibling = session(subject = subject)
+        val rotated = open(http.post("/auth/refresh", token(first.refresh)))
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE token_hash = :hash")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("hash", TokenHasher.sha256(first.refresh))
+            .update()
+
+        // Replaying an expired token is rejected even before the cron job runs.
+        assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
+        assertThat(cleanup()).isEqualTo(1)
+        assertThat(count("refresh_token")).isEqualTo(2)
+        assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
+        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
+        assertThat(http.get("/users/me", sibling.access).status).isEqualTo(200)
+    }
+
+    @Test
+    fun `expiration rejects a token even before scheduled deletion`() {
+        val expired = session()
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE token_hash = :hash")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("hash", TokenHasher.sha256(expired.refresh))
+            .update()
+        val result = http.post("/auth/refresh", token(expired.refresh))
+        assertThat(result.status).isEqualTo(401)
+        assertThat(mapper.readTree(result.body).path("code").asString()).isEqualTo("INVALID_REFRESH_TOKEN")
+        assertThat(count("refresh_token")).isEqualTo(1)
+        assertThat(cleanup()).isEqualTo(1)
+        assertThat(http.post("/auth/refresh", token(expired.refresh)).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `cleanup skips expired rows locked by an in-flight transaction`() {
+        val expired = session()
+        jdbc
+            .sql("UPDATE refresh_token SET expires_at = :expired WHERE token_hash = :hash")
+            .param("expired", OffsetDateTime.now().minusMinutes(1))
+            .param("hash", TokenHasher.sha256(expired.refresh))
+            .update()
+
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("SELECT id FROM refresh_token WHERE token_hash = ? FOR UPDATE").use { statement ->
+                statement.setString(1, TokenHasher.sha256(expired.refresh))
+                statement.executeQuery().use { assertThat(it.next()).isTrue() }
+            }
+            assertThat(cleanup()).isZero()
+            assertThat(count("refresh_token")).isEqualTo(1)
+            connection.commit()
+        }
+        assertThat(cleanup()).isEqualTo(1)
+    }
+
+    private fun cleanup(): Long = jdbc.sql("SELECT cleanup_expired_refresh_tokens()").query(Long::class.java).single()
+
     private fun token(refresh: String): String = """{"refreshToken":"$refresh"}"""
 
     private fun session(
@@ -576,6 +805,9 @@ class AuthEndpointTest(
 class OAuthUnconfiguredProviderTest {
     @field:LocalServerPort
     var port: Int = 0
+
+    @MockitoBean
+    lateinit var alerts: DiscordErrorAlerts
 
     private val http: AuthHttp by lazy { AuthHttp(port) }
 
