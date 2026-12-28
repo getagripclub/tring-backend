@@ -9,7 +9,7 @@ import java.sql.DriverManager
 
 class PostgresMigrationTest {
     @Test
-    fun `fresh and previous schemas apply the same migrations on PostgreSQL`() {
+    fun `baseline and historical upgrade produce equivalent PostgreSQL schemas`() {
         val baseVersion = System.getenv("TRING_TEST_BASE_MIGRATION") ?: "6"
         val freshSchema = TestPostgres.schema()
         val upgradeSchema = TestPostgres.schema()
@@ -17,7 +17,24 @@ class PostgresMigrationTest {
         fresh.migrate()
         fresh.validate()
 
-        flyway(upgradeSchema, baseVersion).migrate()
+        val historical = flyway(upgradeSchema, baseVersion, historical = true)
+        historical.migrate()
+        val originalHistory = history(upgradeSchema)
+        assertThat(originalHistory.first()).startsWith("1|")
+        assertThat(
+            fresh
+                .info()
+                .applied()
+                .first { it.version != null }
+                .version.version,
+        ).isEqualTo("8")
+        assertThat(
+            fresh
+                .info()
+                .applied()
+                .first { it.version != null }
+                .script,
+        ).isEqualTo("B8__baseline.sql")
         DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
             connection.schema = upgradeSchema
             connection.createStatement().use { statement ->
@@ -33,8 +50,22 @@ class PostgresMigrationTest {
         val upgraded = flyway(upgradeSchema)
         upgraded.migrate()
         upgraded.validate()
-        assertThat(upgraded.info().applied().map { it.version?.version })
-            .containsExactlyElementsOf(fresh.info().applied().map { it.version?.version })
+        assertThat(history(upgradeSchema).take(originalHistory.size)).isEqualTo(originalHistory)
+        assertThat(
+            upgraded
+                .info()
+                .applied()
+                .last()
+                .version,
+        ).isEqualTo(
+            fresh
+                .info()
+                .applied()
+                .last()
+                .version,
+        )
+        assertThat(schemaSnapshot(upgradeSchema)).isEqualTo(schemaSnapshot(freshSchema))
+        assertThat(history(upgradeSchema).none { it.contains("B8__baseline.sql") }).isTrue()
         DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
             connection.schema = upgradeSchema
             connection.createStatement().use { statement ->
@@ -49,7 +80,7 @@ class PostgresMigrationTest {
     @Test
     fun `V8 preserves real legacy D-Day rows from V7 and labels their format`() {
         val schema = TestPostgres.schema()
-        flyway(schema, "7").migrate()
+        flyway(schema, "7", historical = true).migrate()
         DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
             connection.schema = schema
             connection.createStatement().use { statement ->
@@ -99,9 +130,52 @@ class PostgresMigrationTest {
         }
     }
 
+    private fun history(schema: String): List<String> =
+        query(
+            schema,
+            """
+            SELECT concat_ws('|', version, type, script, checksum, success)
+            FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank
+            """.trimIndent(),
+        )
+
+    private fun schemaSnapshot(schema: String): List<String> =
+        query(
+            schema,
+            """
+            SELECT concat_ws('|', 'column', table_name, column_name, data_type,
+                character_maximum_length, datetime_precision, is_nullable, column_default)
+            FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name <> 'flyway_schema_history'
+            UNION ALL
+            SELECT concat_ws('|', 'constraint', c.relname, con.conname, pg_get_constraintdef(con.oid))
+            FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = current_schema() AND c.relname <> 'flyway_schema_history'
+            UNION ALL
+            SELECT concat_ws('|', 'index', tablename, indexname, indexdef)
+            FROM pg_indexes WHERE schemaname = current_schema() AND tablename <> 'flyway_schema_history'
+            ORDER BY 1
+            """.trimIndent(),
+        ).map { it.replace("$schema.", "schema.") }
+
+    private fun query(
+        schema: String,
+        sql: String,
+    ): List<String> =
+        DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+            connection.schema = schema
+            connection.createStatement().use { statement ->
+                statement.executeQuery(sql).use { rows ->
+                    buildList { while (rows.next()) add(rows.getString(1)) }
+                }
+            }
+        }
+
     private fun flyway(
         schema: String,
         target: String? = null,
+        historical: Boolean = false,
     ): Flyway =
         Flyway
             .configure()
@@ -109,6 +183,8 @@ class PostgresMigrationTest {
             .schemas(schema)
             .defaultSchema(schema)
             .javaMigrations(UtcTimestampMigration())
-            .apply { if (target != null) target(target) }
-            .load()
+            .apply {
+                if (target != null) target(target)
+                if (historical) configuration(mapOf("flyway.baselineMigrationPrefix" to "HistoricalBaseline"))
+            }.load()
 }

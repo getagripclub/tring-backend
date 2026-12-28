@@ -28,8 +28,11 @@ class SyntheticDatabaseTransferTest {
     @Test
     fun `transfer H2 rows and restore the PostgreSQL backup`() {
         val container = System.getenv("TRING_REHEARSAL_CONTAINER")
-        assertThat(docker(container, "inspect", "--format", "{{ index .Config.Labels \"club.getagrip.tring.purpose\" }}", container))
-            .isEqualTo("synthetic-db-rehearsal")
+        val labels =
+            tools.jackson.databind.json.JsonMapper.builder().build().readTree(
+                docker(container, "inspect", "--format", "{{json .Config.Labels}}", container),
+            )
+        assertThat(labels.path("club.getagrip.tring.purpose").asString()).isEqualTo("synthetic-db-rehearsal")
         val address = System.getenv("TRING_REHEARSAL_ADDRESS")
         require(address.matches(Regex("127\\.0\\.0\\.1:[0-9]+")))
         assertThat(docker(container, "port", container, "5432/tcp")).isEqualTo(address)
@@ -49,8 +52,8 @@ class SyntheticDatabaseTransferTest {
         val destination = flyway(target, "tring", password)
         destination.migrate()
         destination.validate()
-        assertThat(destination.info().applied().map { it.version.version })
-            .containsExactly("1", "2", "3", "4", "5", "6", "7", "8")
+        assertThat(destination.info().applied().mapNotNull { it.version?.version })
+            .containsExactly("8")
 
         val expected =
             DriverManager.getConnection(h2, "sa", "").use { source ->
@@ -125,8 +128,12 @@ class SyntheticDatabaseTransferTest {
             .configure()
             .dataSource(url, user, password)
             .javaMigrations(UtcTimestampMigration())
-            .apply { if (version != null) target(version) }
-            .load()
+            .apply {
+                if (version != null) {
+                    target(version)
+                    configuration(mapOf("flyway.baselineMigrationPrefix" to "HistoricalBaseline"))
+                }
+            }.load()
 
     private fun seedLegacyFixture(connection: Connection) {
         val ms = boundary.toEpochMilli()

@@ -36,8 +36,9 @@ For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWO
 
 ## Migrations and tests
 
+- New PostgreSQL databases start from `B8__baseline.sql` (the final V8 schema). Existing databases keep their V1–V8 history and ignore B8; never remove or edit historical migrations. Future baselines must be additive and verified against the historical upgrade path.
 - Add schema changes in `src/main/resources/db/migration/V9__description.sql` (or the next unused version). Never edit an applied migration. V6 remains in Kotlin so its previously applied checksum does not change.
-- Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that both apply the same versions and the seeded row survives. PRs have no production database credentials.
+- Every PR runs the app tests against a temporary PostgreSQL instance. The migration test builds a fresh schema and upgrades a seeded schema at the PR base version. It checks that a fresh B8 baseline and a historical upgrade produce the same application schema, preserve existing migration history, and retain seeded rows. PRs have no production database credentials.
 - The same required build starts the actual Docker Compose image on an isolated stack and verifies Flyway, /actuator/health, and /ping. Run `./scripts/smoke-compose.sh` to repeat locally.
 - The required build also exercises the app deployment guardrails without connecting to production. See the [production deployment guide](docs/production-deploy.md).
 - Run `./scripts/test-postgres.sh` with Docker and JDK 25. It creates and stops its own temporary PostgreSQL container. Alternatively, use `TRING_TEST_DB_URL`, `TRING_TEST_DB_USER`, and `TRING_TEST_DB_PASSWORD` with a disposable server; tests create separate schemas.
