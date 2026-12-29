@@ -86,17 +86,17 @@ class AuthController(
 }
 
 @RestController
-@RequestMapping("/users")
+@RequestMapping("/user")
 @Tag(name = "Users")
 class UserController(
     private val authService: AuthService,
 ) {
-    @GetMapping("/me")
+    @GetMapping
     @Operation(summary = "Get the signed-in user")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun me(): UserResponse = authService.currentUser()
 
-    @DeleteMapping("/me")
+    @DeleteMapping
     @Operation(
         summary = "Permanently delete the signed-in user's account",
         description =
@@ -118,4 +118,16 @@ class UserController(
         authService.deleteCurrentUser(request)
         return ResponseEntity.noContent().build()
     }
+}
+
+@RestController
+@RequestMapping("/users/me")
+@Tag(name = "Users")
+class LegacyUserController(
+    private val authService: AuthService,
+) {
+    @GetMapping
+    @Operation(summary = "Get the signed-in user (deprecated)", description = "Use GET /user instead.", deprecated = true)
+    @SecurityRequirement(name = BEARER_SCHEME)
+    fun me(): UserResponse = authService.currentUser()
 }

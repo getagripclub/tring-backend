@@ -122,7 +122,7 @@ class ApiContractTest {
         reject(refresh(firstReplacement), 401)
 
         val secondReplacement = json(refresh(second.refresh), 200).path("accessToken").asString()
-        val session = json(http.get("/users/me", secondReplacement), 200)
+        val session = json(http.get("/user", secondReplacement), 200)
         assertThat(session.path("id").asString()).isEqualTo(first.userId)
         assertThat(month(secondReplacement, 2)).containsExactly(id)
     }

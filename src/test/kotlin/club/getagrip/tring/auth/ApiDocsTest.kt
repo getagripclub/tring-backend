@@ -55,7 +55,8 @@ class ApiDocsLocalProfileTest {
                 "/auth/oauth/{provider}" to setOf("post"),
                 "/auth/refresh" to setOf("post"),
                 "/auth/logout" to setOf("post"),
-                "/users/me" to setOf("get", "delete"),
+                "/user" to setOf("get", "delete"),
+                "/users/me" to setOf("get"),
                 "/ddays" to setOf("get", "post"),
                 "/ddays/{id}" to setOf("get", "put", "patch", "delete"),
                 "/holidays" to setOf("get"),
@@ -73,18 +74,39 @@ class ApiDocsLocalProfileTest {
         }
         assertThat(
             paths
-                .path("/users/me")
+                .path("/user")
                 .path("delete")
                 .path("security")
                 .toString(),
         ).contains("bearer")
         assertThat(
             paths
-                .path("/users/me")
+                .path("/user")
                 .path("delete")
                 .path("responses")
                 .has("204"),
         ).isTrue()
+        assertThat(
+            paths
+                .path("/users/me")
+                .path("get")
+                .path("deprecated")
+                .asBoolean(),
+        ).isTrue()
+        assertThat(
+            paths
+                .path("/user")
+                .path("get")
+                .path("deprecated")
+                .asBoolean(),
+        ).isFalse()
+        assertThat(
+            paths
+                .path("/user")
+                .path("get")
+                .path("security")
+                .toString(),
+        ).contains("bearer")
         val oauth = root.path("paths").path("/auth/oauth/{provider}").path("post")
         assertThat(oauth.isObject).isTrue()
         assertThat(oauth.path("description").asString()).contains("id_token").contains("access_token")

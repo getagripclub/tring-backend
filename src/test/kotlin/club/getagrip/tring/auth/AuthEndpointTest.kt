@@ -89,8 +89,14 @@ class AuthEndpointTest(
         val expected = Instant.now().plus(Duration.ofDays(14))
         assertThat(expiresAt).isBetween(expected.minus(Duration.ofMinutes(2)), expected.plus(Duration.ofMinutes(2)))
 
-        val me = http.get("/users/me", session.path("accessToken").asString())
+        val me = http.get("/user", session.path("accessToken").asString())
         assertThat(me.status).isEqualTo(200)
+        val legacy = http.get("/users/me", session.path("accessToken").asString())
+        assertThat(legacy.status).isEqualTo(200)
+        assertThat(mapper.readTree(legacy.body)).isEqualTo(mapper.readTree(me.body))
+        assertThat(http.get("/users/me").status).isEqualTo(401)
+        assertThat(http.get("/user").status).isEqualTo(401)
+
         val profile = mapper.readTree(me.body)
         assertThat(profile.path("email").asString()).isEqualTo("person@example.com")
         assertThat(profile.path("nickname").asString()).isEqualTo("Ada")
@@ -116,22 +122,26 @@ class AuthEndpointTest(
         val other = login(otherSubject)
         val reauth = """{"provider":"google","token":"$subject"}"""
         val foreign = """{"provider":"google","token":"$otherSubject"}"""
-        assertThat(http.deleteJson("/users/me", reauth).status).isEqualTo(401)
-        assertThat(http.deleteJson("/users/me", foreign, first.access).status).isEqualTo(401)
+        assertThat(http.deleteJson("/user", reauth).status).isEqualTo(401)
+        assertThat(http.deleteJson("/user", foreign, first.access).status).isEqualTo(401)
+        assertThat(http.deleteJson("/users/me", reauth, first.access).status).isEqualTo(405)
+        assertThat(http.get("/user", first.access).status).isEqualTo(200)
+
         assertThat(http.post("/ddays", """{"name":"private","date":"2027-01-01"}""", first.access).status).isEqualTo(201)
         assertThat(http.post("/ddays", """{"name":"other","date":"2027-01-01"}""", other.access).status).isEqualTo(201)
-        assertThat(http.deleteJson("/users/me", reauth, first.access).status).isEqualTo(204)
+        assertThat(http.deleteJson("/user", reauth, first.access).status).isEqualTo(204)
         for (table in listOf("app_user", "social_account", "dday", "login_session", "login_log", "account_device", "refresh_token")) {
             assertThat(count(table)).describedAs(table).isEqualTo(1)
         }
         assertThat(count("device")).isEqualTo(1)
         for (deleted in listOf(first, second)) {
+            assertThat(http.get("/user", deleted.access).status).isEqualTo(401)
             assertThat(http.get("/users/me", deleted.access).status).isEqualTo(401)
             assertThat(http.get("/ddays", deleted.access).status).isEqualTo(401)
             assertThat(http.post("/auth/refresh", token(deleted.refresh)).status).isEqualTo(401)
         }
-        assertThat(http.deleteJson("/users/me", reauth, first.access).status).isEqualTo(401)
-        assertThat(http.get("/users/me", other.access).status).isEqualTo(200)
+        assertThat(http.deleteJson("/user", reauth, first.access).status).isEqualTo(401)
+        assertThat(http.get("/user", other.access).status).isEqualTo(200)
         assertThat(http.get("/ddays", other.access).body).contains("other")
         val recreated = login(subject)
         assertThat(recreated.userId).isNotEqualTo(first.userId)
@@ -145,19 +155,19 @@ class AuthEndpointTest(
         val session = session(provider = "apple", subject = subject)
         val withoutCode = """{"provider":"apple","token":"$subject"}"""
         val withCode = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
-        assertThat(http.deleteJson("/users/me", withoutCode, session.access).status).isEqualTo(400)
+        assertThat(http.deleteJson("/user", withoutCode, session.access).status).isEqualTo(400)
         org.mockito.Mockito
             .doThrow(AppleRevocationUnavailableException())
             .`when`(appleRevocation)
             .revoke(subject, "fresh-code")
-        assertThat(http.deleteJson("/users/me", withCode, session.access).status).isEqualTo(503)
-        assertThat(http.get("/users/me", session.access).status).isEqualTo(200)
+        assertThat(http.deleteJson("/user", withCode, session.access).status).isEqualTo(503)
+        assertThat(http.get("/user", session.access).status).isEqualTo(200)
         org.mockito.Mockito
             .doNothing()
             .`when`(appleRevocation)
             .revoke(subject, "fresh-code")
-        assertThat(http.deleteJson("/users/me", withCode, session.access).status).isEqualTo(204)
-        assertThat(http.get("/users/me", session.access).status).isEqualTo(401)
+        assertThat(http.deleteJson("/user", withCode, session.access).status).isEqualTo(204)
+        assertThat(http.get("/user", session.access).status).isEqualTo(401)
     }
 
     @Test
@@ -176,14 +186,14 @@ class AuthEndpointTest(
             val deletion =
                 executor.submit<HttpResult> {
                     barrier.await(10, TimeUnit.SECONDS)
-                    http.deleteJson("/users/me", reauth, first.access)
+                    http.deleteJson("/user", reauth, first.access)
                 }
             assertThat(deletion.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
             val result = refresh.get(15, TimeUnit.SECONDS)
             assertThat(result.status).isIn(200, 401)
             if (result.status == 200) {
                 val rotated = open(result)
-                assertThat(http.get("/users/me", rotated.access).status).isEqualTo(401)
+                assertThat(http.get("/user", rotated.access).status).isEqualTo(401)
                 assertThat(http.post("/auth/refresh", token(rotated.refresh)).status).isEqualTo(401)
             }
         }
@@ -205,7 +215,7 @@ class AuthEndpointTest(
                 "CREATE TRIGGER reject_account_delete AFTER DELETE ON app_user FOR EACH ROW EXECUTE FUNCTION reject_account_delete()",
             ).update()
         try {
-            val result = http.deleteJson("/users/me", """{"provider":"google","token":"$subject"}""", session.access)
+            val result = http.deleteJson("/user", """{"provider":"google","token":"$subject"}""", session.access)
             assertThat(result.status).isEqualTo(500)
             assertThat(result.body).doesNotContain("synthetic failure")
             assertThat(count("app_user")).isEqualTo(1)
@@ -213,7 +223,7 @@ class AuthEndpointTest(
             assertThat(count("login_session")).isEqualTo(1)
             assertThat(count("login_log")).isEqualTo(1)
             assertThat(count("refresh_token")).isEqualTo(1)
-            assertThat(http.get("/users/me", session.access).status).isEqualTo(200)
+            assertThat(http.get("/user", session.access).status).isEqualTo(200)
         } finally {
             jdbc.sql("DROP TRIGGER reject_account_delete ON app_user").update()
             jdbc.sql("DROP FUNCTION reject_account_delete()").update()
@@ -236,7 +246,7 @@ class AuthEndpointTest(
             val deletion =
                 executor.submit<HttpResult> {
                     barrier.await(10, TimeUnit.SECONDS)
-                    http.deleteJson("/users/me", reauth, first.access)
+                    http.deleteJson("/user", reauth, first.access)
                 }
             assertThat(deletion.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
             assertThat(logout.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
@@ -261,7 +271,7 @@ class AuthEndpointTest(
             val deletion =
                 executor.submit<HttpResult> {
                     barrier.await(10, TimeUnit.SECONDS)
-                    http.deleteJson("/users/me", reauth, first.access)
+                    http.deleteJson("/user", reauth, first.access)
                 }
             assertThat(deletion.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
             val result = login.get(15, TimeUnit.SECONDS)
@@ -269,15 +279,15 @@ class AuthEndpointTest(
             if (result.status == 200) {
                 val candidate = open(result)
                 if (candidate.userId == first.userId) {
-                    assertThat(http.get("/users/me", candidate.access).status).isEqualTo(401)
+                    assertThat(http.get("/user", candidate.access).status).isEqualTo(401)
                 } else {
-                    assertThat(http.get("/users/me", candidate.access).status).isEqualTo(200)
+                    assertThat(http.get("/user", candidate.access).status).isEqualTo(200)
                     assertThat(http.get("/ddays", candidate.access).body).doesNotContain("old schedule")
                 }
             }
         }
         assertThat(count("dday")).isZero()
-        assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
+        assertThat(http.get("/user", first.access).status).isEqualTo(401)
     }
 
     @Test
@@ -332,8 +342,8 @@ class AuthEndpointTest(
         val rotated = open(http.post("/auth/refresh", token(first.refresh)))
         assertThat(count("login_log")).isEqualTo(5)
         assertThat(http.post("/auth/logout", token(rotated.refresh)).status).isEqualTo(204)
-        assertThat(http.get("/users/me", second.access).status).isEqualTo(200)
-        assertThat(http.get("/users/me", another.access).status).isEqualTo(200)
+        assertThat(http.get("/user", second.access).status).isEqualTo(200)
+        assertThat(http.get("/user", another.access).status).isEqualTo(200)
         assertThat(count("account_device")).isEqualTo(4)
         assertThat(count("login_log")).isEqualTo(5)
     }
@@ -376,7 +386,7 @@ class AuthEndpointTest(
             .param("id", installation)
             .update()
         val old = Instant.parse("2026-01-01T00:00:00Z")
-        assertThat(http.get("/users/me", first.access).status).isEqualTo(200)
+        assertThat(http.get("/user", first.access).status).isEqualTo(200)
         assertThat(activity(installation).second).isEqualTo(old)
         assertThat(http.post("/auth/refresh", token("invalid-refresh")).status).isEqualTo(401)
         assertThat(activity(installation).second).isEqualTo(old)
@@ -665,17 +675,17 @@ class AuthEndpointTest(
         val rotated = open(http.post("/auth/refresh", token(first.refresh)))
         assertThat(rotated.refresh).isNotEqualTo(first.refresh)
         assertThat(rotated.access).isNotEqualTo(first.access)
-        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
+        assertThat(http.get("/user", rotated.access).status).isEqualTo(200)
 
         val next = open(http.post("/auth/refresh", token(rotated.refresh)))
         val reused = http.post("/auth/refresh", token(first.refresh))
         assertThat(reused.status).isEqualTo(401)
         assertThat(reused.body).contains("Refresh token is invalid")
         assertThat(http.post("/auth/refresh", token(next.refresh)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", next.access).status).isEqualTo(401)
+        assertThat(http.get("/user", next.access).status).isEqualTo(401)
 
         val otherFamily = open(http.post("/auth/refresh", token(second.refresh)))
-        assertThat(http.get("/users/me", otherFamily.access).status).isEqualTo(200)
+        assertThat(http.get("/user", otherFamily.access).status).isEqualTo(200)
         assertThat(countWhere("revoked_at IS NOT NULL")).isEqualTo(count("refresh_token") - 1)
     }
 
@@ -718,7 +728,7 @@ class AuthEndpointTest(
                         assertThat(count("app_user")).isEqualTo(1)
                         assertThat(count("social_account")).isEqualTo(1)
                         assertThat(count("refresh_token")).isEqualTo(1)
-                        assertThat(http.get("/users/me", winner.access).status).isEqualTo(200)
+                        assertThat(http.get("/user", winner.access).status).isEqualTo(200)
                         val later = session("google", subject)
                         assertThat(later.userId).isEqualTo(winner.userId)
                         assertThat(count("app_user")).isEqualTo(1)
@@ -862,14 +872,14 @@ class AuthEndpointTest(
         assertThat(loggedOut.status).isEqualTo(204)
         assertThat(loggedOut.body).isEmpty()
         assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
-        assertThat(http.get("/users/me", successor.access).status).isEqualTo(401)
+        assertThat(http.get("/user", first.access).status).isEqualTo(401)
+        assertThat(http.get("/user", successor.access).status).isEqualTo(401)
         assertThat(http.post("/auth/refresh", token(successor.refresh)).status).isEqualTo(401)
         assertThat(http.post("/auth/logout", token(first.refresh)).status).isEqualTo(204)
         assertThat(http.post("/auth/logout", """{"refreshToken":"not-a-stored-token"}""").status).isEqualTo(204)
 
         val stillThere = open(http.post("/auth/refresh", token(second.refresh)))
-        assertThat(http.get("/users/me", stillThere.access).status).isEqualTo(200)
+        assertThat(http.get("/user", stillThere.access).status).isEqualTo(200)
         assertThat(http.post("/auth/logout", """{"refreshToken":""}""").status).isEqualTo(400)
     }
 
@@ -884,9 +894,9 @@ class AuthEndpointTest(
                 .query(UUID::class.java)
                 .single()
         val userId = UUID.fromString(first.userId)
-        assertThat(http.get("/users/me", accessTokens.issue(userId, UUID.randomUUID())).status).isEqualTo(401)
-        assertThat(http.get("/users/me", accessTokens.issue(userId, secondSession)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", first.access).status).isEqualTo(200)
+        assertThat(http.get("/user", accessTokens.issue(userId, UUID.randomUUID())).status).isEqualTo(401)
+        assertThat(http.get("/user", accessTokens.issue(userId, secondSession)).status).isEqualTo(401)
+        assertThat(http.get("/user", first.access).status).isEqualTo(200)
     }
 
     @Test
@@ -897,7 +907,7 @@ class AuthEndpointTest(
             .param("expired", OffsetDateTime.now().minusMinutes(1))
             .param("id", UUID.fromString(first.userId))
             .update()
-        assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
+        assertThat(http.get("/user", first.access).status).isEqualTo(401)
         assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
     }
 
@@ -923,32 +933,32 @@ class AuthEndpointTest(
             assertThat(result.status).isIn(200, 401)
             if (result.status == 200) {
                 val successor = open(result)
-                assertThat(http.get("/users/me", successor.access).status).isEqualTo(401)
+                assertThat(http.get("/user", successor.access).status).isEqualTo(401)
                 assertThat(http.post("/auth/refresh", token(successor.refresh)).status).isEqualTo(401)
             }
-            assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
+            assertThat(http.get("/user", first.access).status).isEqualTo(401)
             assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
-            assertThat(http.get("/users/me", other.access).status).isEqualTo(200)
+            assertThat(http.get("/user", other.access).status).isEqualTo(200)
         }
     }
 
     @Test
     fun `protected endpoint requires a user access token`() {
-        val missing = http.get("/users/me")
+        val missing = http.get("/user")
         assertThat(missing.status).isEqualTo(401)
         assertThat(mapper.readTree(missing.body).path("error").asString()).isEqualTo("Authentication is required")
         assertThat(missing.setCookie).isNull()
 
-        val garbage = http.get("/users/me", "not-a-jwt")
+        val garbage = http.get("/user", "not-a-jwt")
         assertThat(garbage.status).isEqualTo(401)
         assertThat(garbage.body).contains("Authentication is required")
 
         val created = session()
         val parts = created.access.split('.')
         val tampered = parts[2].replaceFirstChar { if (it == 'A') 'B' else 'A' }
-        assertThat(http.get("/users/me", "${parts[0]}.${parts[1]}.$tampered").status).isEqualTo(401)
+        assertThat(http.get("/user", "${parts[0]}.${parts[1]}.$tampered").status).isEqualTo(401)
 
-        val asAdmin = http.get("/users/me", "test-admin-token")
+        val asAdmin = http.get("/user", "test-admin-token")
         assertThat(asAdmin.status).isEqualTo(401)
         assertThat(asAdmin.body).contains("Authentication is required")
 
@@ -989,12 +999,12 @@ class AuthEndpointTest(
 
         // Replaying an expired token is rejected even before the cron job runs.
         assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
+        assertThat(http.get("/user", rotated.access).status).isEqualTo(200)
         assertThat(cleanup()).isEqualTo(1)
         assertThat(count("refresh_token")).isEqualTo(2)
         assertThat(http.post("/auth/refresh", token(first.refresh)).status).isEqualTo(401)
-        assertThat(http.get("/users/me", rotated.access).status).isEqualTo(200)
-        assertThat(http.get("/users/me", sibling.access).status).isEqualTo(200)
+        assertThat(http.get("/user", rotated.access).status).isEqualTo(200)
+        assertThat(http.get("/user", sibling.access).status).isEqualTo(200)
     }
 
     @Test
