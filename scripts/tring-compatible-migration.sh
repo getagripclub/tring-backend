@@ -150,10 +150,14 @@ try:
         require(bool(effective.get("TRING_DB_PASSWORD")) and "TRING_MIGRATION_DB_PASSWORD" not in effective)
         require(all(active_env.get(k) == effective.get(k) for k in ("TRING_DB_USER","TRING_DB_URL","TRING_DB_PASSWORD")))
         require(effective.get("TRING_DDAY_BACKFILL_ENABLED","false") == "false")
+        # The existing app uses a single heap limit, not arbitrary JVM property/agent arguments.
+        java_options = effective.get("JAVA_TOOL_OPTIONS") or ""
+        require(java_options == (active_env.get("JAVA_TOOL_OPTIONS") or ""))
+        require(not java_options or re.fullmatch(r"-Xmx[1-9][0-9]{0,6}[kKmMgG]", java_options))
         forbidden = {"SPRING_APPLICATION_JSON", "DDAY_CRYPTO_KEYRING", "TRING_CRYPTO_KEYRING",
                      "DDAY_AUTH_JWT_SECRET", "TRING_AUTH_JWT_SECRET", "TRING_CRYPTO_TAG_NAME_INDEX_KEY",
                      "DDAY_CRYPTO_BACKFILL_ENABLED", "TRING_CRYPTO_BACKFILL_ENABLED",
-                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "SPRING_CONFIG_LOCATION",
+                     "JDK_JAVA_OPTIONS", "SPRING_CONFIG_LOCATION",
                      "SPRING_CONFIG_ADDITIONAL_LOCATION", "SPRING_CONFIG_IMPORT"}
         require(not forbidden.intersection(k for k,v in effective.items() if v))
 except Exception:

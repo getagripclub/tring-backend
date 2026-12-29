@@ -46,14 +46,14 @@ V12 최초 자동 배포 이후부터 두 앱 슬롯(`app`, `app-green`)에 동�
 
 ## 검토된 호환 DB migration 자동 배포
 
-일반적인 호환 migration은 별도 운영자 승인 단계를 반복하지 않는다. 같은 PR에 deployment/reviewed-migrations.json 항목을 추가한다. SQL의 Git blob SHA-256, 최소 호환 revision/schema, 보호 companion 파일의 변경 전후 SHA-256과 mode, 필요한 환경 변수, 이유와 호환성 검증 근거를 함께 검토한다. SQL 파일 이름/키워드만으로 안전성을 추정하지 않는다. 기존 migration과 검토 기록은 불변이며, 데이터 삭제/기존 권한 변경/미검토 SQL/도구 변경 등은 별도 운영 계획을 유지한다.
+일반적인 호환 migration은 별도 운영자 승인 단계를 반복하지 않는다. 같은 PR에 deployment/reviewed-migrations.json 항목을 추가한다. SQL의 Git blob SHA-256, 최소 호환 revision/schema, 보호 companion 파일의 변경 전후 SHA-256과 mode, 필요한 환경 변수, 이유와 호환성 검증 근거를 함께 검토한다. 현재 required_env는 태그 이름 인덱스 키만 허용하며 새 환경 요구는 별도 도구 검토가 필요하다. SQL 파일 이름/키워드만으로 안전성을 추정하지 않는다. 기존 migration과 검토 기록은 불변이며, 데이터 삭제/기존 권한 변경/미검토 SQL/도구 변경 등은 별도 운영 계획을 유지한다.
 
 main CI의 분류 결과는 automatic, migration-automatic, verification-only, operator-required이다. 두 자동 분류만 SSH를 실행한다. 호스트의 root 소유 고정 도구는 마지막 실제 배포 SHA부터 목표 SHA까지 누적 diff와 실제 Flyway 버전을 독립 확인한다. 누락된 검토 기록, 해시 불일치, 호환 기준 미충족, 실패한 Flyway 이력은 배포 중단 사유다.
 
 migration-automatic 순서는 다음과 같다.
 
-1. 기존 슬롯의 상태/DB 버전/role/구성 및 새 앱 이미지 revision을 확인한다. 필요한 환경 값(현재 태그 이름 인덱스 키 포함)이 누락되거나 잘못되었거나 기존 marker와 불일치하면 migration 전에 중단한다.
-2. 기존 배포 lock에서 같은 호스트에 암호화된 DB dump, role 및 구성 사본을 만들고 해시 및 복호화 목록을 확인한다. 이는 migration용 사본이며 정기/offsite 백업 또는 전체 복구 리허설을 대체하지 않는다.
+1. 기존 슬롯의 상태/DB 버전/role/구성 및 새 앱 이미지 revision을 확인한다. 필요한 환경 값(현재 태그 이름 인덱스 키 포함)이 누락되거나 잘못되었거나 기존 marker와 불일치하면 migration 전에 중단한다. JVM 옵션은 기존 슬롯과 일치하는 단일 -Xmx 숫자형 heap 제한만 허용하고 property/agent 등 다른 실행 옵션은 거부한다.
+2. 기존 배포 lock에서 같은 호스트에 암호화된 DB dump, role 및 구성 사본을 만들고 해시 및 복호화 목록을 확인한다. 이는 migration용 사본이며 정기/offsite 백업 또는 전체 복구 리허설을 대체하지 않는다. 성공 시에도 사본은 보관/정리 결정을 할 때까지 남긴다.
 3. pending marker를 만들고 변경이 검토된 SQL만 읽기 전용 디렉터리로 제공한다. 고정 SQL migrator만 migration 계정의 환경을 받으며 후보 앱의 코드, 설정, callback, Java migration을 실행하지 않는다. 기존 V6/B8 이력 검증을 유지하며 정해진 연속 버전까지 적용하고 Flyway/기존 DB 메타데이터/런타임 권한을 검증한다.
 4. 기존 앱은 계속 요청을 처리하고, 신규 슬롯의 health 성공 후에만 router를 전환한다. 실패 시 기존 route와 pending/백업 증거를 보존하고 자동 DB 복원/재실행을 하지 않는다. 새 기능 데이터가 작성된 뒤 이전 앱으로 복귀하면 새 의미(반복/숨김/태그 표시)를 보존하지 못할 수 있으므로 전진 복구를 우선 검토한다.
 

@@ -38,10 +38,13 @@ if name=="gpg":
 if name=="docker":
     env=dict(line.split("=",1) for line in (root/"app.env").read_text().splitlines() if "=" in line)
     env.update(TRING_DB_USER="tring_app",TRING_DB_URL="jdbc:postgresql://db:5432/tring",TRING_DB_PASSWORD="synthetic-runtime-password")
+    if scenario in ("java-heap","java-property","java-agent","java-injection","java-mismatch"):
+        env["JAVA_TOOL_OPTIONS"]={"java-heap":"-Xmx512m","java-property":"-Dtring.crypto.keyring=invalid","java-agent":"-javaagent:/fixture.jar","java-injection":"-Xmx512m -Dfoo=bar","java-mismatch":"-Xmx512m"}[scenario]
     if args[0]=="compose":
         if "config" in args:
             if scenario=="compose-override":env["JWT_SECRET"]="another-secret"
             if scenario=="java-override":env["JAVA_TOOL_OPTIONS"]="-Dtring.crypto.keyring=invalid"
+            if scenario=="java-mismatch":env["JAVA_TOOL_OPTIONS"]="-Xmx768m"
             print(json.dumps({"services":{svc:{"environment":env} for svc in ("app","app-green")}}))
         else:print("d"*64 if args[-1]=="db" else "a"*64)
         finish()
@@ -171,13 +174,15 @@ class CompatibleMigrationTest(unittest.TestCase):
                     len(list(backup.glob("*/INCOMPLETE"))))
 
     def test_success_backup_before_migration_pinned_and_pending(self):
-        result,state,pending,backups,incomplete=self.run_case("ok")
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual((state["migration_calls"], state["version"],pending,backups,incomplete),(1,17,True,1,0))
+        for scenario in ("ok","java-heap"):
+            with self.subTest(scenario=scenario):
+                result,state,pending,backups,incomplete=self.run_case(scenario)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual((state["migration_calls"], state["version"],pending,backups,incomplete),(1,17,True,1,0))
 
     def test_preflight_failures_never_backup_or_migrate(self):
         scenarios=("missing-key","bad-key","same-key","bad-jwt","unexpected-migration-env",
-                   "compose-override","java-override","active-key-mismatch","bad-pin","unknown-plan","failed-history")
+                   "compose-override","java-override","java-property","java-agent","java-injection","java-mismatch","active-key-mismatch","bad-pin","unknown-plan","failed-history")
         for scenario in scenarios:
             with self.subTest(scenario=scenario):
                 result,state,pending,backups,_=self.run_case(scenario)
