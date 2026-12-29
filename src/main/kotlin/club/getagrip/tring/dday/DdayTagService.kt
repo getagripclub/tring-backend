@@ -51,10 +51,14 @@ class DdayTagService(
         val color = replacementColor ?: current.color
         val nameChanged = name != existingName
         if (nameChanged || color != current.color) {
+            val hash = if (nameChanged) nameIndex.hash(owner, name) else current.nameHash
+            // Reject a committed occupied target before updating the unique index.
+            // The constraint still decides races for previously unused names.
+            if (nameChanged && tags.existsOtherName(owner, id, hash)) throw DuplicateDdayTagNameException()
             val updated =
                 current.copy(
                     nameCiphertext = if (nameChanged) crypto.encryptTagName(owner, id, name) else current.nameCiphertext,
-                    nameHash = if (nameChanged) nameIndex.hash(owner, name) else current.nameHash,
+                    nameHash = hash,
                     color = color,
                 )
             if (!rejectDuplicate { tags.update(updated, nameChanged) }) throw DdayTagNotFoundException()
