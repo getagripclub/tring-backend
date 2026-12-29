@@ -46,7 +46,9 @@ class DdayService(
             // Withdrawal may commit after bearer authentication. Check the specific owner FK
             // rather than re-reading the profile, or misclassifying another integrity failure.
             val cause = ex.mostSpecificCause as? PSQLException
-            if (cause?.sqlState == PSQLState.FOREIGN_KEY_VIOLATION.state && cause.serverErrorMessage?.constraint == "fk_dday_user") {
+            if (cause != null && cause.sqlState == PSQLState.FOREIGN_KEY_VIOLATION.state &&
+                cause.serverErrorMessage?.constraint == "fk_dday_user"
+            ) {
                 throw AuthenticationRequiredException()
             }
             throw ex
