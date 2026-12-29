@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseLabel, chooseMilestone, issueNumber, section, statusContext, triage, validate, verify } from './github-workflow.mjs';
+import { chooseLabel, chooseMilestone, issueReference, readOfficialLinks, section, statusContext, triage, validate, verify } from './github-workflow.mjs';
 
 const repo = { full_name: 'team/tring' };
 const base = { ref: 'main', repo };
+const linked = { number: 42, state: 'OPEN', repository: { nameWithOwner: repo.full_name } };
+const official = [linked];
 const issue = {
   state: 'open',
   body: '### 요구사항 체크포인트\n\n- [ ] CP-1: 데이터가 유지된다.\n- [ ] CP-2: 테스트 통과',
@@ -24,20 +26,47 @@ const request = (overrides = {}) => ({
 test('reads GitHub issue form headings, Windows newlines and the final section', () => {
   assert.equal(section('### 요구사항 체크포인트\r\nhello\r\n### other\r\nnext', '요구사항 체크포인트'), 'hello');
   assert.equal(section(body, '검증 근거').split('\n').length, 2);
-  assert.equal(issueNumber(body), 42);
+  assert.deepEqual(issueReference(body), { number: 42, nonClosing: false });
 });
 
-test('normal PR requires exactly one same-repository issue reference', () => {
-  for (const invalid of ['<!-- Closes #42 -->', 'Closes other/repo#42', 'Closes #42\nCloses #43', 'See #42']) {
-    assert.ok(validate(request({ body: body.replace('Closes #42', invalid) }), issue));
+test('normal PR requires exactly one actual same-repository issue or an explicit non-closing reference', () => {
+  for (const keyword of ['Closes', 'Fixes', 'Resolves', 'Close:', 'Fixed', 'Ref', 'Refs', 'rEfS']) {
+    const pr = request({ body: body.replace('Closes #42', `${keyword} #42`) });
+    const nonClosing = /^refs?$/i.test(keyword);
+    const links = nonClosing ? [] : official;
+    assert.deepEqual(issueReference(pr.body), { number: 42, nonClosing });
+    assert.equal(validate(pr, issue, links), null);
+    assert.ok(validate(pr, issue, nonClosing ? official : []));
+    for (const invalid of [undefined, { ...issue, state: 'closed' }, { ...issue, pull_request: {} }]) {
+      assert.ok(validate(pr, invalid, links));
+    }
   }
-  for (const invalid of [undefined, { ...issue, state: 'closed' }, { ...issue, pull_request: {} }]) {
-    assert.ok(validate(request(), invalid));
+  const manual = request({ body: body.replace('## 연결 이슈\nCloses #42\n', '') });
+  assert.equal(validate(manual, issue, official), null);
+  assert.ok(validate(manual, issue, []));
+  for (const links of [
+    [{ ...linked, state: 'CLOSED' }], [{ ...linked, repository: { nameWithOwner: 'other/repo' } }],
+    [linked, { ...linked, number: 43 }], [{ ...linked, number: 43 }],
+  ]) assert.ok(validate(request(), issue, links));
+  for (const invalid of [
+    '<!-- Closes #42 -->', '<!-- Ref #42 -->', 'Closes other/repo#42', 'Ref other/repo#42',
+    'Closes #42\nCloses #43', 'Closes #42\nRef #43', 'Ref #42\nRefs #42',
+    'Ref #42\nCloses other/repo#43', 'Ref #42 #43', 'Ref\n#42', 'See #42',
+    'Ref #0', 'Refs #042', 'Ref #9007199254740992',
+  ]) {
+    const pr = request({ body: body.replace('Closes #42', invalid) });
+    assert.equal(issueReference(pr.body), null);
+    assert.ok(validate(pr, issue, []));
+    if (!invalid.startsWith('<!--')) assert.ok(validate(pr, issue, official));
   }
+  assert.ok(validate(request({ body: manual.body + '\n\nMention Ref #42 elsewhere.' }), issue, []));
+  assert.ok(validate(request({ body: manual.body + '\n<!--\n## 연결 이슈\nRef #42\n## other\n-->' }), issue, []));
+  assert.ok(validate(request({ body: body.replace('Closes #42', 'Ref #42\n## 연결 이슈\nRefs #43') }), issue, []));
+  assert.ok(validate(request({ body: body.replace('Closes #42', 'Closes #42\n## 연결 이슈\nRefs #43') }), issue, official));
 });
 
 test('CP text and ordering must match, with all checked and meaningful evidence per CP', () => {
-  assert.equal(validate(request(), issue), null);
+  assert.equal(validate(request(), issue, official), null);
   for (const changed of [
     body.replace('데이터가 유지된다.', '문구 변경'),
     body.replace('- [X] CP-2', '- [ ] CP-2'),
@@ -45,8 +74,12 @@ test('CP text and ordering must match, with all checked and meaningful evidence 
     body.replace('gradlew test 성공 확인.', '<결과를 적으세요>'),
     body.replace('- CP-2: gradlew test 성공 확인.', '<!-- - CP-2: 실제 여부 알 수 없음 -->'),
     body.replace('- [x] CP-1: 데이터가 유지된다.\n- [X] CP-2: 테스트 통과', '- [x] CP-2: 테스트 통과\n- [x] CP-1: 데이터가 유지된다.'),
-  ]) assert.ok(validate(request({ body: changed }), issue));
-  assert.ok(validate(request(), { ...issue, body: issue.body.replace('CP-2:', 'CP-1:') }));
+  ]) {
+    for (const keyword of ['Closes', 'Ref', 'Refs']) {
+      assert.ok(validate(request({ body: changed.replace('Closes #42', `${keyword} #42`) }), issue, keyword === 'Closes' ? official : []));
+    }
+  }
+  assert.ok(validate(request(), { ...issue, body: issue.body.replace('CP-2:', 'CP-1:') }, official));
 });
 
 test('hotfix exception requires branch, same repository, team label and a reason', () => {
@@ -102,6 +135,8 @@ test('triage creates a fallback milestone and does not replace pre-assigned fiel
   assert.ok(calls.every(({ method }) => method === 'GET'));
 });
 
+const env = { GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'team/tring', GITHUB_RUN_ID: '1' };
+
 test('publish PR policy on the actual head SHA, not the base commit', async () => {
   const writes = [];
   const fake = async (path, method = 'GET', data) => {
@@ -110,36 +145,50 @@ test('publish PR policy on the actual head SHA, not the base commit', async () =
     if (method === 'POST') writes.push([path, data.state, data.context]);
     return {};
   };
-  await verify(fake, { pull_request: {}, number: 17 }, {
-    GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'team/tring', GITHUB_RUN_ID: '1',
-  });
+  await verify(fake, { pull_request: {}, number: 17 }, env, { readLinks: async () => official });
   assert.deepEqual(writes, [
     ['/statuses/test-sha', 'pending', statusContext],
     ['/statuses/test-sha', 'success', statusContext],
   ]);
 });
 
-test('recheck the linked PR when the issue closes and publish failure', async () => {
-  const writes = [];
-  const fake = async (path, method = 'GET', data) => {
-    if (path.startsWith('/pulls?')) return [request(), request({ number: 18, body: body.replace('Closes #42', 'Closes #43') })];
-    if (path === '/pulls/17') return request();
-    if (path === '/issues/42') return { ...issue, state: 'closed' };
-    if (path.startsWith('/statuses/') && method === 'POST') { writes.push(data.state); return {}; }
-    assert.fail(`Unexpected request: ${path}`);
-  };
-  assert.equal(await verify(fake, { issue: { number: 42 } }, {
-    GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'team/tring', GITHUB_RUN_ID: '1',
-  }), false);
-  assert.deepEqual(writes, ['pending', 'failure']);
+test('recheck official (including sidebar) and non-closing references on issue changes', async () => {
+  for (const keyword of ['Closes', 'Ref', 'Refs', '']) {
+    const pr = request({ body: body.replace('Closes #42', keyword ? `${keyword} #42` : '') });
+    const unrelated = request({ number: 18, body: body.replace('Closes #42', 'Refs #43') });
+    for (const [action, linkedIssue, expected] of [
+      ['closed', { ...issue, state: 'closed' }, false],
+      ['reopened', issue, true],
+      ['edited', { ...issue, body: issue.body.replace('테스트 통과', '다른 테스트') }, false],
+    ]) {
+      const writes = [];
+      const fake = async (path, method = 'GET', data) => {
+        if (path.startsWith('/pulls?')) return [pr, unrelated];
+        if (path === '/pulls/17') return pr;
+        if (path === '/pulls/18') return unrelated;
+        if (path === '/issues/42') return linkedIssue;
+        if (path.startsWith('/statuses/') && method === 'POST') { writes.push(data.state); return {}; }
+        assert.fail(`Unexpected request: ${path}`);
+      };
+      const readLinks = async (number) => number === 18 || /^refs?$/i.test(keyword) ? [] :
+        [{ ...linked, state: action === 'closed' ? 'CLOSED' : 'OPEN' }];
+      assert.equal(await verify(fake, { action, issue: { number: 42 } }, env, { readLinks }), expected);
+      assert.deepEqual(writes, ['pending', expected ? 'success' : 'failure']);
+    }
+  }
 });
 
-test('ordinary PR checks use GET only and return native job success or failure', async () => {
-  for (const [pr, linkedIssue, expected] of [
-    [request(), issue, true],
-    [request({ body: body.replace('Closes #42', 'See #42') }), undefined, false],
-    [request(), { ...issue, state: 'closed' }, false],
-    [request({ draft: true }), undefined, true],
+test('ordinary PR REST checks are read-only; official relationship is a GraphQL query, not a mutation', async () => {
+  for (const [pr, links, linkedIssue, expected] of [
+    [request(), official, issue, true],
+    [request({ body: body.replace('Closes #42', 'Ref #42') }), [], issue, true],
+    [request({ body: body.replace('Closes #42', 'Refs #42') }), [], issue, true],
+    [request({ body: body.replace('Closes #42', 'Ref #42') }), [], { ...issue, state: 'closed' }, false],
+    [request({ body: body.replace('Closes #42', 'Ref #42') }), official, issue, false],
+    [request({ body: body.replace('Closes #42', 'See #42') }), [], undefined, false],
+    [request(), [], issue, false],
+    [request(), official, { ...issue, state: 'closed' }, false],
+    [request({ draft: true }), [], undefined, true],
   ]) {
     const calls = [];
     const fake = async (path, method = 'GET') => {
@@ -149,9 +198,79 @@ test('ordinary PR checks use GET only and return native job success or failure',
       if (path === '/issues/42') return linkedIssue;
       assert.fail(`Unexpected request: ${path}`);
     };
-    assert.equal(await verify(fake, { pull_request: {}, number: 17 }, {}, { publishStatus: false }), expected);
+    assert.equal(await verify(fake, { pull_request: {}, number: 17 }, env, {
+      publishStatus: false, readLinks: async () => { assert.ok(!pr.draft); return links; },
+    }), expected);
     assert.ok(calls.length >= 1);
     assert.ok(calls.every(([, method]) => method === 'GET'));
+  }
+});
+
+test('GraphQL paginates, checks exact count and rejects errors or partial data', async () => {
+  const graphqlEnv = { ...env, GITHUB_GRAPHQL_URL: 'https://api.github.test/graphql', GITHUB_TOKEN: 'fake-test' };
+  const page = (nodes, totalCount, hasNextPage = false, endCursor = null) => ({
+    data: { repository: { pullRequest: { closingIssuesReferences: { nodes, totalCount, pageInfo: { hasNextPage, endCursor } } } } },
+  });
+  const calls = [];
+  const fetcher = async (url, options) => {
+    assert.equal(url, graphqlEnv.GITHUB_GRAPHQL_URL);
+    assert.equal(options.method, 'POST');
+    const { query, variables } = JSON.parse(options.body);
+    assert.match(query, /^query\(/);
+    assert.match(query, /closingIssuesReferences/);
+    assert.equal(variables.number, 17);
+    calls.push(variables.after);
+    return { ok: true, json: async () => variables.after === null ?
+      page(official, 2, true, 'cursor') : page([{ ...linked, number: 43 }], 2) };
+  };
+  assert.deepEqual(await readOfficialLinks(graphqlEnv, 17, fetcher), [linked, { ...linked, number: 43 }]);
+  assert.deepEqual(calls, [null, 'cursor']);
+  for (const result of [
+    { errors: [{ message: 'forbidden' }], ...page([], 0) },
+    { errors: {}, ...page([], 0) },
+    { data: { repository: null } },
+    page(official, 2),
+    page([null], 1),
+    page(official, 1, true, 'cursor'),
+    page([linked, linked], 2),
+  ]) await assert.rejects(readOfficialLinks(graphqlEnv, 17, async () => ({ ok: true, json: async () => result })));
+  await assert.rejects(readOfficialLinks(graphqlEnv, 17, async () => ({ ok: false, status: 403 })));
+});
+
+test('GraphQL or REST API failures never accept a Ref fallback or publish success', async () => {
+  const pr = request({ body: body.replace('Closes #42', 'Ref #42') });
+  for (const failGraph of [true, false]) {
+    const writes = [];
+    const fake = async (path, method, data) => {
+      if (path === '/pulls/17') return pr;
+      if (path === '/issues/42') throw new Error('REST unavailable');
+      if (path === '/statuses/test-sha' && method === 'POST') { writes.push(data.state); return {}; }
+      assert.fail(path);
+    };
+    const readLinks = async () => { if (failGraph) throw new Error('GraphQL unavailable'); return []; };
+    assert.equal(await verify(fake, { inputs: { pr_number: '17' } }, env, { readLinks }), false);
+    assert.deepEqual(writes, ['pending', 'failure']);
+  }
+});
+
+test('manual recheck targets one PR, with global behavior retained for empty input', async () => {
+  const calls = [];
+  const fake = async (path, method = 'GET') => {
+    calls.push(path);
+    if (path.startsWith('/pulls?')) return [request()];
+    if (path === '/pulls/17') return request();
+    if (path === '/issues/42') return issue;
+    if (path === '/statuses/test-sha' && method === 'POST') return {};
+    assert.fail(path);
+  };
+  const readLinks = async () => official;
+  assert.equal(await verify(fake, { inputs: { pr_number: '17' } }, env, { readLinks }), true);
+  assert.ok(calls.every((path) => !path.startsWith('/pulls?')));
+  calls.length = 0;
+  assert.equal(await verify(fake, { inputs: { pr_number: '' } }, env, { readLinks }), true);
+  assert.ok(calls.some((path) => path.startsWith('/pulls?')));
+  for (const pr_number of ['-17', '0', '17/../18', '9007199254740992']) {
+    await assert.rejects(verify(() => assert.fail('No API calls expected'), { inputs: { pr_number } }, env), /Invalid PR number/);
   }
 });
 

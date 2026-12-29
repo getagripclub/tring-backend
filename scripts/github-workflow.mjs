@@ -16,12 +16,49 @@ export function section(body = '', heading) {
     .join('\n').replace(/<!--[\s\S]*?-->/g, '').trim();
 }
 
-export function issueNumber(body) {
-  const references = [...section(body ?? '', '연결 이슈')
-    .matchAll(/^\s*(?:Closes|Fixes|Resolves)\s+#([1-9]\d*)\s*$/gim)];
-  if (references.length !== 1) return null;
-  const number = Number(references[0][1]);
-  return Number.isSafeInteger(number) ? number : null;
+function issueDeclaration(body) {
+  const visible = (body ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const headings = visible.split(/\r?\n/).filter((line) => /^\s*#{2,6}\s+연결 이슈\s*$/.test(line));
+  return { text: section(visible, '연결 이슈'), ambiguous: headings.length > 1 };
+}
+
+export function issueReference(body) {
+  const { text, ambiguous } = issueDeclaration(body);
+  if (ambiguous) return null;
+  const reference = /^(close[sd]?|fix(?:es|ed)?|resolve[sd]?|refs?):?[ \t]+#([1-9]\d*)$/i.exec(text);
+  if (!reference) return null;
+  const number = Number(reference[2]);
+  return Number.isSafeInteger(number) ? { number, nonClosing: /^refs?$/i.test(reference[1]) } : null;
+}
+
+function resolveIssue(pr, links) {
+  const declared = issueReference(pr.body);
+  const declaration = issueDeclaration(pr.body);
+  if (declaration.ambiguous) return { error: '연결 이슈 영역은 하나만 작성하세요.' };
+  if (links.length > 1) return { error: 'GitHub에 연결된 이슈가 두 개 이상입니다. 이슈 하나만 연결하세요.' };
+  if (links.length === 1) {
+    const linked = links[0];
+    if (linked.repository.nameWithOwner !== pr.base.repo.full_name || linked.state !== 'OPEN') {
+      return { error: '같은 저장소의 열린 이슈를 연결하세요.' };
+    }
+    if (declaration.text &&
+        (!declared || declared.nonClosing || declared.number !== linked.number)) {
+      return { error: '연결 이슈의 선언과 GitHub 실제 연결이 일치하지 않습니다.' };
+    }
+    return { number: linked.number };
+  }
+  if (declared?.nonClosing) return { number: declared.number };
+  return { error: 'GitHub Development에서 이슈를 연결하거나 연결 이슈에 Ref/Refs #번호 한 줄을 적으세요.' };
+}
+
+function isDependabot(pr) {
+  return pr.user?.id === 49699333 && pr.user.login === 'dependabot[bot]' && pr.user.type === 'Bot' &&
+    pr.head.repo?.full_name === pr.base.repo.full_name && pr.head.ref.startsWith('dependabot/');
+}
+
+function isHotfix(pr) {
+  return pr.head.repo?.full_name === pr.base.repo.full_name &&
+    pr.head.ref.startsWith('hotfix/') && pr.labels.some(({ name }) => name === 'hotfix');
 }
 
 function checklist(body) {
@@ -32,17 +69,16 @@ function checklist(body) {
   return new Set(result.map(({ id }) => id)).size === result.length ? result : null;
 }
 
-export function validate(pr, issue) {
+export function validate(pr, issue, links = []) {
   if (pr.draft) return 'Draft PR: ready 상태로 바꾼 후 검증하세요.';
   // GitHub API identity, not a user-supplied label, title, or branch name alone.
   // The exception is only for the bot's template; the required build is unchanged.
-  if (pr.user?.id === 49699333 && pr.user.login === 'dependabot[bot]' && pr.user.type === 'Bot' &&
-      pr.head.repo?.full_name === pr.base.repo.full_name && pr.head.ref.startsWith('dependabot/')) return null;
-  if (pr.head.repo?.full_name === pr.base.repo.full_name &&
-      pr.head.ref.startsWith('hotfix/') && pr.labels.some(({ name }) => name === 'hotfix')) {
+  if (isDependabot(pr)) return null;
+  if (isHotfix(pr)) {
     return section(pr.body ?? '', '긴급 수정 사유') ? null : '긴급 수정 사유와 검증 결과를 남기세요.';
   }
-  if (!issueNumber(pr.body)) return '연결 이슈에 같은 저장소의 Closes #번호 한 줄을 적으세요.';
+  const reference = resolveIssue(pr, links);
+  if (reference.error) return reference.error;
   if (!issue || issue.pull_request || issue.state !== 'open') return '같은 저장소의 열린 이슈를 연결하세요.';
   const expected = checklist(issue.body);
   const actual = checklist(pr.body);
@@ -92,6 +128,53 @@ function client(env) {
     }
     return response.json();
   };
+}
+
+export async function readOfficialLinks(env, number, fetcher = fetch) {
+  const [owner, repo] = env.GITHUB_REPOSITORY.split('/');
+  const query = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        closingIssuesReferences(first: 100, after: $after) {
+          totalCount pageInfo { hasNextPage endCursor }
+          nodes { number state repository { nameWithOwner } }
+        }
+      }
+    }
+  }`;
+  const links = [];
+  const cursors = new Set();
+  let after = null;
+  let total;
+  for (;;) {
+    // GraphQL uses POST even for a read-only query; no mutations or write credentials.
+    const response = await fetcher(env.GITHUB_GRAPHQL_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { owner, repo, number, after } }),
+    });
+    if (!response.ok) throw new Error(`GitHub GraphQL HTTP ${response.status}`);
+    const result = await response.json();
+    const page = result.data?.repository?.pullRequest?.closingIssuesReferences;
+    if ((result.errors !== undefined && (!Array.isArray(result.errors) || result.errors.length > 0)) || !page || !Number.isSafeInteger(page.totalCount) || page.totalCount < 0 ||
+        (total !== undefined && total !== page.totalCount) || !Array.isArray(page.nodes) ||
+        typeof page.pageInfo?.hasNextPage !== 'boolean') throw new Error('GitHub GraphQL response incomplete');
+    total = page.totalCount;
+    if (page.nodes.some((item) => !Number.isSafeInteger(item?.number) || item.number <= 0 ||
+        !['OPEN', 'CLOSED'].includes(item.state) || typeof item.repository?.nameWithOwner !== 'string')) {
+      throw new Error('GitHub GraphQL issue identity incomplete');
+    }
+    links.push(...page.nodes);
+    if (!page.pageInfo.hasNextPage) break;
+    after = page.pageInfo.endCursor;
+    if (typeof after !== 'string' || !after || cursors.has(after) || links.length >= total) {
+      throw new Error('GitHub GraphQL pagination invalid');
+    }
+    cursors.add(after);
+  }
+  if (links.length !== total || new Set(links.map(({ repository, number }) =>
+    `${repository.nameWithOwner}#${number}`)).size !== total) throw new Error('GitHub GraphQL issue count changed');
+  return links;
 }
 
 async function all(request, path) {
@@ -146,29 +229,44 @@ export async function triage(request, event) {
   }
 }
 
-export async function verify(request, event, env, { publishStatus = true } = {}) {
+export async function verify(request, event, env, { publishStatus = true, readLinks = (number) => readOfficialLinks(env, number) } = {}) {
   if (!publishStatus && (!event.pull_request || !Number.isSafeInteger(event.number) || event.number <= 0)) {
     throw new Error('Read-only validation requires a pull request event.');
   }
-  const prs = event.pull_request ? [event.number] :
-    (await all(request, '/pulls?state=open&base=main')).filter((pr) =>
-      !event.issue || issueNumber(pr.body) === event.issue.number).map(({ number }) => number);
+  const input = event.inputs?.pr_number ?? '';
+  if (input && (!publishStatus || event.pull_request || event.issue || !/^[1-9]\d*$/.test(input) ||
+      !Number.isSafeInteger(Number(input)))) throw new Error('Invalid PR number for manual recheck.');
+  const prs = event.pull_request ? [event.number] : input ? [Number(input)] :
+    (await all(request, '/pulls?state=open&base=main')).map(({ number }) => number);
   let failed = false;
   for (const number of prs) {
     const pr = await request(`/pulls/${number}`);
     if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) continue;
+    const exempt = isDependabot(pr) || isHotfix(pr);
+    let links = [];
+    let linkError = false;
+    if (!exempt) {
+      try { links = await readLinks(number); }
+      catch { linkError = true; }
+    }
+    // An issue event must also find PRs linked through the Development sidebar.
+    // If lookup fails, fail closed rather than leaving potentially stale success.
+    if (event.issue && (exempt || (!linkError &&
+        !links.some((linked) => linked.repository.nameWithOwner === pr.base.repo.full_name &&
+          linked.number === event.issue.number) && issueReference(pr.body)?.number !== event.issue.number))) continue;
     const postStatus = (state, description) => request(`/statuses/${pr.head.sha}`, 'POST', {
       state, context: statusContext, description: [...description].slice(0, 130).join(''),
       target_url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     });
     if (publishStatus) await postStatus('pending', 'Checking issue, checkpoints and verification evidence.');
     let issue;
-    const linked = issueNumber(pr.body);
+    const linked = !exempt && !linkError ? resolveIssue(pr, links).number : undefined;
+    let issueError = false;
     if (linked) {
       try { issue = await request(`/issues/${linked}`); }
-      catch (error) { if (error.status !== 404) throw error; }
+      catch (error) { if (error.status !== 404) issueError = true; }
     }
-    const error = validate(pr, issue);
+    const error = linkError || issueError ? 'GitHub issue/link lookup failed. Recheck before merging.' : validate(pr, issue, links);
     if (publishStatus) await postStatus(error ? 'failure' : 'success', error ?? 'PR policy passed.');
     if (error) {
       console.error(`PR #${number}: ${error}`);
