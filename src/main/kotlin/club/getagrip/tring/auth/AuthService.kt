@@ -23,6 +23,7 @@ class AuthService(
     private val identities: OAuthIdentityVerifier,
     private val clock: StorageClock,
     private val appleRevocation: AppleAccountRevocation,
+    private val transactionScope: TransactionUserScope,
     transactionManager: PlatformTransactionManager,
 ) {
     private val transactions = TransactionTemplate(transactionManager)
@@ -100,8 +101,8 @@ class AuthService(
 
     fun deleteCurrentUser(request: AccountDeletionRequest) {
         val authentication = SecurityContextHolder.getContext().authentication
-        val userId = authentication?.principal as? UUID ?: throw AuthenticationRequiredException()
-        val sessionId = authentication.details as? UUID ?: throw AuthenticationRequiredException()
+        val userId = currentUserId()
+        val sessionId = authentication?.details as? UUID ?: throw AuthenticationRequiredException()
         val provider = OAuthProvider.fromPath(request.provider) ?: throw UnsupportedOAuthProviderException()
         if (!oauthProperties.isConfigured(provider)) {
             throw OAuthProviderNotConfiguredException(provider)
@@ -123,7 +124,8 @@ class AuthService(
                         ?: throw AppleAuthorizationCodeRequiredException()
                 appleRevocation.revoke(subject, code)
             }
-            check(users.delete(userId) == 1)
+            transactionScope.bind(userId)
+            check(users.deleteCurrentAccount() == 1)
         }
     }
 

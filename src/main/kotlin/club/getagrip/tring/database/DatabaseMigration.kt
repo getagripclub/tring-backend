@@ -34,6 +34,8 @@ object DatabaseMigration {
                 statement.execute("GRANT SELECT, INSERT ON public.login_log TO tring_app")
                 statement.execute("GRANT USAGE ON TYPE public.device_platform TO tring_app")
                 statement.execute("GRANT SELECT ON public.flyway_schema_history TO tring_app")
+                statement.execute("REVOKE ALL ON FUNCTION public.delete_current_account() FROM PUBLIC, tring_app")
+                statement.execute("GRANT EXECUTE ON FUNCTION public.delete_current_account() TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.admin_alert TO tring_app")
                 statement.execute("GRANT UPDATE (delivery_status, finished_at) ON public.admin_alert TO tring_app")
             }

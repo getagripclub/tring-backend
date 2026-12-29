@@ -158,11 +158,20 @@ class PostgresMigrationTest {
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = current_schema() AND c.relname <> 'flyway_schema_history'
             UNION ALL
+            SELECT concat_ws('|', 'policy', tablename, policyname, roles, cmd, qual, with_check)
+            FROM pg_policies WHERE schemaname = current_schema()
+            UNION ALL
+            SELECT concat_ws('|', 'rls', relname, relrowsecurity, relforcerowsecurity)
+            FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = 'dday'
+            UNION ALL
+            SELECT concat_ws('|', 'function', proname, prosecdef, proconfig, pg_get_functiondef(oid))
+            FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND proname = 'delete_current_account'
+            UNION ALL
             SELECT concat_ws('|', 'index', tablename, indexname, indexdef)
             FROM pg_indexes WHERE schemaname = current_schema() AND tablename <> 'flyway_schema_history'
             ORDER BY 1
             """.trimIndent(),
-        ).map { it.replace("$schema.", "schema.") }
+        ).map { it.replace("$schema.", "schema.").replace("\"$schema\".", "\"schema\".") }
 
     private fun query(
         schema: String,
@@ -181,8 +190,9 @@ class PostgresMigrationTest {
         schema: String,
         target: String? = null,
         historical: Boolean = false,
-    ): Flyway =
-        Flyway
+    ): Flyway {
+        TestPostgres.prepareRuntimeRole()
+        return Flyway
             .configure()
             .dataSource(TestPostgres.url, TestPostgres.user, TestPostgres.password)
             .schemas(schema)
@@ -192,4 +202,5 @@ class PostgresMigrationTest {
                 if (target != null) target(target)
                 if (historical) configuration(mapOf("flyway.baselineMigrationPrefix" to "HistoricalBaseline"))
             }.load()
+    }
 }

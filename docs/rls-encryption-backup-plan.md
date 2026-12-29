@@ -88,7 +88,7 @@ JWT 테스트와 DB 정책 직접 테스트가 모두 필요하다. 운영 서�
 
 ### 2단계: D-Day RLS 활성화 (별도 승인 후)
 
-새로운 Flyway 버전(V12 다음 버전, 실제 최신 main 기준으로 번호 재확인)에 다음 정책만 추가하는 것을 제안한다. 기존 버전 파일의 수정은 금지한다. 운영 역할 명칭은 적용 전에 메타데이터로 재검증한다.
+V13의 좁은 탈퇴 함수와 V14의 다음 정책을 별도 신규 Flyway 버전으로 검토한다(최신 main 기준 번호 재확인). 기존 버전 파일의 수정은 금지한다. 운영 역할 명칭은 적용 전에 메타데이터로 재검증한다.
 
     CREATE POLICY dday_owner ON public.dday
         FOR ALL TO tring_app
@@ -98,11 +98,22 @@ JWT 테스트와 DB 정책 직접 테스트가 모두 필요하다. 운영 서�
 
 - tring_app은 비소유자·NOSUPERUSER·NOBYPASSRLS·NOINHERIT이며 다른 역할의 멤버가 아니어야 한다. 정책 없는 역할에는 기본 거부, missing/empty context는 매칭되지 않는다. 잘못된 UUID는 오류로 fail-closed한다. 마이그레이션 소유자의 별도 작업 경계는 유지하므로 FORCE RLS는 이 최초 도입 범위에 포함하지 않는다. 다른 테이블(특히 auth/session/user·holiday·alert)에는 RLS를 확대하지 않는다.
 - 앱의 backfill flag는 꺼야 한다. RLS에서 사용자 컨텍스트 없이 해당 서비스가 읽는 건수는 0일 수 있으므로 이를 전체 암호화 완료 증거로 사용하지 않는다. 별도 소유자/백업 경로의 name_format=0 집계로 선행 확인한다.
-- 운영 tring_app의 app_user DELETE 권한 부재를 읽기 전용 메타데이터에서 확인했고, 동일 grant의 격리 환경에서 기존 회원 탈퇴 실패를 재현했다. 실제 운영 계정의 탈퇴를 시도하지 않았다. 이 단계의 스키마·권한 변경과 혼합하지 않는다. 별도 검토된 권한 수정 릴리스에서 DatabaseMigration의 grant에 app_user DELETE만 추가하고 역할 전환/검증 테스트를 강화한다. 실제 운영 grant를 적용하기 전 백업 및 의도 확인 후 승인받고, 제한 역할의 합성 회원 탈퇴와 cascade를 재검증한다. 다른 auth 관련 테이블의 직접 DELETE는 추가하지 않는다.
+- 운영 tring_app의 app_user DELETE 권한 부재를 읽기 전용 메타데이터에서 확인했고, 동일 grant의 격리 환경에서 기존 회원 탈퇴 실패를 재현했다. 직접 DELETE를 부여하면 WHERE 누락으로 모든 app_user와 그 자식 행을 삭제할 수 있고, D-Day RLS는 PostgreSQL 참조 무결성 cascade를 제한하지 않는다. 따라서 직접 DELETE는 계속 금지하고 V13의 migration-owner SECURITY DEFINER delete_current_account() 함수에만 runtime EXECUTE를 부여한다. 함수는 pg_catalog, pg_temp 고정 검색 경로, 스키마 명시 app_user, 정적 DELETE WHERE id=actor, 반환 행수, PUBLIC EXECUTE 금지, missing/invalid UUID 거부를 가진다. 사용자 식별자 인자를 받지 않으며 기존 인증·재인증·잠금·세션 검증 이후 동일 JDBC 트랜잭션의 지역 설정만 읽는다. 임의 SQL 실행자가 GUC를 변경하면 다른 UUID를 설정할 수 있기 때문에 SQL 인젝션에 대한 완전한 권한 경계는 아니다. 그러나 직접 광범위 DELETE, 우발적 WHERE 누락, 다른 역할 함수 실행을 막고 기존 CASCADE를 유지한다. 다른 auth 테이블 RLS 또는 직접 DELETE 권한은 추가하지 않는다.
 - 정책은 리뷰된 마이그레이션·양 슬롯 호환 계획과 함께 적용해야 한다. 현재 Blue-Green 가드는 schema/runtime diff를 의도적으로 거부한다. 일반 자동 CD 실패를 가드 수정/우회·수동 무단 적용으로 해결하지 않는다. 별도 운영 변경 계획으로 검토된 절차를 확정한 후 마이그레이션과 도메인 API 검증을 진행한다.
 - 운영 백업의 최신 성공 시간, 별도 저장소·보존 및 실제 빈 DB 복구 성공, 키 보존, RPO/RTO는 1단계 변경만으로 검증된 사실이 아니다. 승인된 전체 백업 역할로 RLS 활성 상태에서 pg_dump와 pg_restore --exit-on-error 리허설을 격리 환경에서 수행한다. DDL/정책/role ACL과 소유자별 건수, 암호화 format, 표본 복호화, 회원 탈퇴 cascade를 확인하고 누락·복원 불일치 시 적용하지 않는다.
 - 적용 전: 양 슬롯 호환, 실제 role/ACL, legacy plaintext 0, 백업·복구 확인, 부하·잠금·maintenance window 승인, 테스트용 격리 JWT/합성 사용자만 사용. 적용 후: 대상 테이블 정책 1개 및 RLS 활성, 기존 owner WHERE 유지, 공개 ping 및 인증 제외 경로, 격리 A/B 읽기/쓰기/권한 시험, 로그 오류·latency 확인. 운영 실사용 계정을 테스트 목적으로 삭제하지 않는다.
 - 롤백: 문제가 생기면 이전 **1단계 이상**의 RLS 호환 슬롯으로 전환한다. RLS 미지원 이미지에는 트래픽을 보내지 않고, 검증된 호환 슬롯이 없다면 영향을 받은 일정을 일시 중지하고 승인된 forward recovery를 수행한다. 원칙적으로 RLS를 끄거나 앱에 BYPASSRLS, 임의 UUID를 부여하지 않는다. 예외적인 정책 변경/스키마 롤백 또는 데이터 복구는 별도 승인 및 새로운 마이그레이션으로만 검토한다. 운영 DB를 자동으로 덮어쓰지 않는다.
+
+
+### 운영 변경 실행 조건 및 순서 (검토 초안, 승인·실행되지 않음)
+
+1. 1단계 CD 성공과 활성 슬롯 SHA, RLS 미적용(0개), app_user 직접 DELETE 미부여, runtime/소유자 role metadata를 읽기 전용으로 확인한다. 승인된 유지보수 시간 내 같은 1단계 이미지로 반대 슬롯도 검증하고, 정책 도입 전 1단계 이상으로 복구할 수 있는 이미지·구성을 확보한다.
+2. 기존 deploy-oci-bluegreen.sh의 Guard는 새 migration과 database 코드 차이를 거부한다. V12 전용 기존 single-slot deploy-oci-release.sh를 편법으로 실행하지 않는다. 이 변경에 한해 **코드 리뷰·CI가 완료된 정확한 목표 SHA, 기존 DB V12 및 현재 활성 리비전, V13/V14 파일 SHA-256, 허용 파일 목록, 별도 migration role**을 검증하는 운영자 승인형 one-shot 경로를 먼저 별도 제안·테스트·승인한다. 일반 SSH 배포 계정에 DB 자격증명이나 임의 root 명령을 부여하지 않는다. 일반 Guard의 기본 거부 조건은 그대로 유지한다.
+3. 배포 host lock을 획득, pending marker 없음 확인 후 기존 컨테이너/라우터/리비전/DB 식별자 보존. 운영자의 승인된 암호화 전체 DB·role/ACL·구성 백업을 생성하고 백업 checksum, 암호화·키 별도 보관, 빈 DB 복구 리허설에서 정책·전체 행/암호화 형식/복호화 검증을 완료한다. 실제 운영 백업의 성공 시각, 보존·복구 증거 없이 진행하지 않는다. backfill flag 비활성 및 독립 소유자 집계 legacy 0행도 확인한다.
+4. 정확한 CI 승인 이미지의 기존 --migrate-db 진입점을 별도 migration 자격증명으로 같은 DB 네트워크에서 실행한다. Flyway V13/V14 성공 및 validate, 직접 app_user DELETE=false, 함수 owner=tring_migration/고정 search_path/PUBLIC execute 없음/runtime EXECUTE=true, dday RLS/정책 1개 및 테이블 owner/role metadata를 검사한다. migration 트랜잭션 잠금과 앱 간 호환을 격리에서 검증하며 문제가 있으면 롤아웃 중지하고 pending 상태 기록과 별도 운영자 검토를 남긴다.
+5. 새 후보 이미지를 비활성 슬롯에서 시작하고 health/ping, 보호 API 401, synthetic JWT를 이용한 격리 A/B 소유권 및 탈퇴 검증 결과를 확인한다. 운영 실계정 삭제/생성은 테스트하지 않는다. 정상일 때만 router 전환 및 기존 worker graceful drain, 리비전 marker 갱신과 DB 컨테이너 불변 확인. 전환 후 반대 슬롯도 같은 RLS 호환 버전으로 갱신 가능하도록 검증한다.
+6. 실패 시 RLS 미지원 이미지로 복구하지 않는다. V13/V14 후 1단계 이미지는 D-Day/GUC 호환이지만 새 탈퇴 함수 호출이 없으므로 기존 탈퇴 실패가 남는다. 이 기간은 탈퇴 일시 중지/복구 후 재시도 정책으로 처리하고 phase2 함수 지원 이미지로 forward recovery한다. Flyway validate/future migration, 실제 구/신 앱 부팅 및 읽기/쓰기 호환은 격리 릴리스 리허설에서 검증하기 전 운영에 단정하지 않는다. RLS를 꺼서 복구하거나 광범위 DELETE/BYPASSRLS를 주지 않는다. DB 자동 복원 금지.
+
 
 ## 참고
 
