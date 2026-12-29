@@ -1,6 +1,5 @@
 package club.getagrip.tring.schedule
 
-import club.getagrip.tring.auth.AuthService
 import club.getagrip.tring.dday.DdayService
 import club.getagrip.tring.holiday.CalendarPeriodProblem
 import club.getagrip.tring.holiday.HOLIDAY_YEAR_MAX
@@ -17,7 +16,6 @@ import java.time.LocalDate
 class ScheduleFacade(
     private val ddays: DdayService,
     private val holidays: HolidayQueryService,
-    private val auth: AuthService,
 ) {
     @Transactional(readOnly = true)
     fun month(
@@ -32,11 +30,10 @@ class ScheduleFacade(
         }
         val start = LocalDate.of(checkedYear, checkedMonth, 1)
         val end = start.withDayOfMonth(start.lengthOfMonth())
-        val userId = auth.currentUserId()
         return ScheduleResponse(
             year = checkedYear,
             month = checkedMonth,
-            ddays = ddays.listOwnedBetween(userId, start, end),
+            ddays = ddays.listOwnedBetween(start, end),
             holidays =
                 holidays
                     .listSpecialDays(checkedYear, checkedMonth)

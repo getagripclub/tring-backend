@@ -1,0 +1,451 @@
+package club.getagrip.tring.dday
+
+import club.getagrip.dday.time.UtcTimestampMigration
+import club.getagrip.tring.auth.AuthHttp
+import club.getagrip.tring.auth.AuthenticationRequiredException
+import club.getagrip.tring.auth.oauthLoginJson
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.test.annotation.DirtiesContext
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.json.JsonMapper
+import tring.testsupport.TestPostgres
+import java.sql.DriverManager
+import java.time.LocalDate
+import java.util.UUID
+
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = [
+        "spring.application.name=tring-dday-rls-test",
+        "spring.datasource.hikari.maximum-pool-size=1",
+        "spring.datasource.hikari.minimum-idle=1",
+        "tring.admin.token=test-rls-admin",
+    ],
+)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class DdayRlsContextTest(
+    @Autowired private val jdbc: JdbcClient,
+    @Autowired private val ddays: DdayService,
+    @Autowired private val backfill: DdayNameBackfillService,
+    @Autowired transactionManager: PlatformTransactionManager,
+) {
+    @MockitoSpyBean
+    lateinit var scope: AuthenticatedDdayScope
+
+    @field:LocalServerPort
+    var port: Int = 0
+
+    private val http by lazy { AuthHttp(port) }
+    private val mapper = JsonMapper.builder().build()
+    private val tx = TransactionTemplate(transactionManager)
+
+    @BeforeEach
+    fun clearSyntheticRows() {
+        fixture.admin { it.executeUpdate("DELETE FROM $schema.app_user") }
+        fixture.admin { it.executeUpdate("REVOKE DELETE ON $schema.app_user FROM $role") }
+        assertThat(jdbc.sql("SELECT current_user").query(String::class.java).single()).isEqualTo(role)
+    }
+
+    @AfterEach
+    fun clearContext() {
+        SecurityContextHolder.clearContext()
+    }
+
+    @Test
+    fun `runtime role is restricted and unrelated endpoints never bind D-Day scope`() {
+        assertThat(
+            jdbc
+                .sql(
+                    """
+                    SELECT NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication OR rolinherit)
+                        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid)
+                        AND oid <> (SELECT relowner FROM pg_class WHERE oid='dday'::regclass)
+                    FROM pg_roles WHERE rolname=current_user
+                    """.trimIndent(),
+                ).query(Boolean::class.java)
+                .single(),
+        ).isTrue()
+        clearInvocations(scope)
+        val user = login()
+        assertThat(http.get("/user", user.access).status).isEqualTo(200)
+        assertThat(http.get("/holidays?year=2027", user.access).status).isEqualTo(200)
+        assertThat(http.get("/ping").status).isEqualTo(200)
+        assertThat(http.post("/auth/logout", """{"refreshToken":"${user.refresh}"}""").status).isEqualTo(204)
+        assertThat(backfill.migrateBatch()).isZero()
+        verifyNoInteractions(scope)
+    }
+
+    @Test
+    fun `HTTP D-Day and schedule endpoints work as the restricted runtime role under RLS`() {
+        val owner = login()
+        val other = login()
+        val ownerDday = create(owner)
+        val otherDday = create(other)
+        assertThat(http.get("/ddays", owner.access).body).contains(ownerDday.toString()).doesNotContain(otherDday.toString())
+        assertThat(http.get("/schedules?year=2027&month=1", owner.access).body)
+            .contains(ownerDday.toString())
+            .doesNotContain(otherDday.toString())
+        assertThat(http.get("/ddays/$ownerDday", other.access).status).isEqualTo(404)
+        assertThat(http.patch("/ddays/$ownerDday", EVENT, other.access).status).isEqualTo(404)
+        assertThat(http.delete("/ddays/$ownerDday", other.access).status).isEqualTo(404)
+        assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(200)
+        assertThat(http.put("/ddays/$ownerDday", EVENT, owner.access).status).isEqualTo(200)
+        assertThat(http.delete("/ddays/$ownerDday", owner.access).status).isEqualTo(204)
+        assertThat(http.get("/ddays", other.access).body).contains(otherDday.toString())
+        assertThat(http.get("/ddays").status).isEqualTo(401)
+        assertThat(http.get("/ddays", "test-rls-admin").status).isEqualTo(401)
+        assertThat(http.get("/schedules?year=2027&month=1").status).isEqualTo(401)
+        assertThat(http.get("/holidays?year=2027").status).isEqualTo(200)
+        assertThat(http.get("/user", other.access).status).isEqualTo(200)
+        assertThat(setting()).isEmpty()
+    }
+
+    @Test
+    fun `same pooled connection cannot keep user scope after commit or rollback`() {
+        val a = login()
+        val b = login()
+        val aId = create(a)
+        val bId = create(b)
+        val connectionPid = pid()
+        for ((session, id) in listOf(a to aId, b to bId, a to aId)) {
+            authenticate(session.id)
+            tx.executeWithoutResult { status ->
+                assertThat(pid()).isEqualTo(connectionPid)
+                assertThat(setting()).isEmpty()
+                assertThat(scope.bind()).isEqualTo(session.id)
+                assertThat(visible()).containsExactly(id)
+                if (session == a) {
+                    status.setRollbackOnly()
+                }
+            }
+            SecurityContextHolder.clearContext()
+            assertThat(pid()).isEqualTo(connectionPid)
+            assertThat(setting()).isEmpty()
+            assertThat(visible()).isEmpty()
+        }
+        authenticate(a.id)
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                scope.bind()
+                check(false) { "synthetic rollback" }
+            }
+        }.isInstanceOf(IllegalStateException::class.java)
+        SecurityContextHolder.clearContext()
+        assertThat(pid()).isEqualTo(connectionPid)
+        assertThat(setting()).isEmpty()
+        assertThat(visible()).isEmpty()
+    }
+
+    @Test
+    fun `policy filters direct SQL without ownership WHERE and rejects foreign writes`() {
+        val a = login()
+        val b = login()
+        val aId = create(a)
+        val bId = create(b)
+        authenticate(a.id)
+        tx.executeWithoutResult {
+            scope.bind()
+            assertThat(visible()).containsExactly(aId)
+            assertThat(jdbc.sql("UPDATE dday SET target_date = DATE '2027-01-02'").update()).isEqualTo(1)
+            assertThat(jdbc.sql("DELETE FROM dday WHERE id = :id").param("id", bId).update()).isZero()
+        }
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                scope.bind()
+                jdbc.sql("UPDATE dday SET user_id = :owner").param("owner", b.id).update()
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                scope.bind()
+                insertWithoutService(b.id)
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+        SecurityContextHolder.clearContext()
+        assertThat(visible()).isEmpty()
+        assertThat(jdbc.sql("UPDATE dday SET target_date = DATE '2030-01-01'").update()).isZero()
+        assertThat(jdbc.sql("DELETE FROM dday").update()).isZero()
+        assertThatThrownBy { insertWithoutService(a.id) }.isInstanceOf(DataAccessException::class.java)
+        authenticate(b.id)
+        tx.executeWithoutResult {
+            scope.bind()
+            assertThat(visible()).containsExactly(bId)
+            assertThat(jdbc.sql("SELECT target_date FROM dday").query(LocalDate::class.java).single())
+                .isEqualTo(LocalDate.parse("2027-01-01"))
+            assertThat(jdbc.sql("DELETE FROM dday").update()).isEqualTo(1)
+        }
+        authenticate(a.id)
+        tx.executeWithoutResult {
+            scope.bind()
+            assertThat(visible()).containsExactly(aId)
+        }
+    }
+
+    @Test
+    fun `scope requires authenticated UUID in a transaction and nested REQUIRED uses the existing connection`() {
+        val owner = login()
+        val other = login()
+        val id = create(owner)
+        create(other)
+        tx.executeWithoutResult {
+            assertThatThrownBy { scope.bind() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            authenticate(owner.id, "ROLE_ADMIN")
+            assertThatThrownBy { scope.bind() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            authenticate(owner.id.toString())
+            assertThatThrownBy { scope.bind() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            assertThat(setting()).isEmpty()
+        }
+        authenticate(owner.id)
+        assertThatThrownBy { scope.bind() }.isInstanceOf(IllegalStateException::class.java)
+        val readOnly = TransactionTemplate(tx.transactionManager!!).also { it.isReadOnly = true }
+        readOnly.executeWithoutResult {
+            val before = pid()
+            assertThat(ddays.listOwnedBetween(LocalDate.parse("2027-01-01"), LocalDate.parse("2027-01-31")).map { it.id })
+                .containsExactly(id)
+            assertThat(pid()).isEqualTo(before)
+            assertThat(setting()).isEqualTo(owner.id.toString())
+            assertThat(scope.bind()).isEqualTo(owner.id)
+            authenticate(other.id)
+            assertThatThrownBy { scope.bind() }.isInstanceOf(AuthenticationRequiredException::class.java)
+        }
+        SecurityContextHolder.clearContext()
+        assertThat(setting()).isEmpty()
+        assertThat(visible()).isEmpty()
+    }
+
+    @Test
+    fun `existing runtime grant gap is exposed and proposed narrow DELETE grant preserves account cascade under RLS`() {
+        val owner = login()
+        val other = login()
+        val ownerDday = create(owner)
+        val otherDday = create(other)
+        val body = """{"provider":"google","token":"${owner.subject}"}"""
+        assertThat(jdbc.sql("SELECT has_table_privilege(current_user, 'app_user', 'DELETE')").query(Boolean::class.java).single()).isFalse()
+        val currentlyDenied = http.deleteJson("/user", body, owner.access)
+        assertThat(currentlyDenied.status).isEqualTo(500)
+        assertThat(mapper.readTree(currentlyDenied.body).path("code").asString()).isEqualTo("INTERNAL_SERVER_ERROR")
+        assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(200)
+        // Test-only rehearsal of the separate reviewed role change. This is not a production grant.
+        fixture.admin { it.executeUpdate("GRANT DELETE ON $schema.app_user TO $role") }
+        try {
+            assertThat(http.deleteJson("/user", body, owner.access).status).isEqualTo(204)
+            assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(401)
+            assertThat(http.get("/ddays/$otherDday", other.access).status).isEqualTo(200)
+            fixture.admin { statement ->
+                for (table in listOf("dday", "social_account", "login_session", "login_log", "refresh_token")) {
+                    statement.executeQuery("SELECT count(*) FROM $schema.$table WHERE user_id = '${owner.id}'").use {
+                        assertThat(it.next()).isTrue()
+                        assertThat(it.getLong(1)).isZero()
+                    }
+                }
+            }
+        } finally {
+            fixture.admin { it.executeUpdate("REVOKE DELETE ON $schema.app_user FROM $role") }
+        }
+    }
+
+    @Test
+    fun `missing context cannot expose legacy rows or permit runtime policy bypass`() {
+        val owner = login()
+        fixture.admin { statement ->
+            statement.executeUpdate(
+                """INSERT INTO $schema.dday(id,user_id,name,target_date,created_at,updated_at)
+                    VALUES ('${UUID.randomUUID()}','${owner.id}','legacy fixture',now(),now(),now())""",
+            )
+        }
+        assertThat(backfill.migrateBatch()).isZero()
+        assertThat(visible()).isEmpty()
+        assertThatThrownBy {
+            jdbc
+                .sql(
+                    "ALTER TABLE dday DISABLE ROW LEVEL SECURITY",
+                ).update()
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                jdbc.sql("SET LOCAL row_security = off").update()
+                visible()
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+        fixture.admin { statement ->
+            statement.executeQuery("SELECT count(*) FROM $schema.dday WHERE name_format=0").use {
+                assertThat(it.next()).isTrue()
+                assertThat(it.getLong(1)).isEqualTo(1)
+            }
+        }
+    }
+
+    private fun login(): Session {
+        val subject = UUID.randomUUID().toString()
+        val result = http.post("/auth/oauth/google", oauthLoginJson(subject))
+        assertThat(result.status).isEqualTo(200)
+        val node = mapper.readTree(result.body)
+        return Session(
+            UUID.fromString(node.path("user").path("id").asString()),
+            subject,
+            node.path("accessToken").asString(),
+            node.path("refreshToken").asString(),
+        )
+    }
+
+    private fun create(session: Session): UUID {
+        val result = http.post("/ddays", EVENT, session.access)
+        assertThat(result.status).isEqualTo(201)
+        return UUID.fromString(mapper.readTree(result.body).path("id").asString())
+    }
+
+    private fun authenticate(
+        principal: Any,
+        authority: String = "ROLE_USER",
+    ) {
+        val context = SecurityContextHolder.createEmptyContext()
+        context.authentication =
+            UsernamePasswordAuthenticationToken.authenticated(principal, null, listOf(SimpleGrantedAuthority(authority)))
+        SecurityContextHolder.setContext(context)
+    }
+
+    private fun insertWithoutService(owner: UUID): Int =
+        jdbc
+            .sql(
+                """
+                INSERT INTO dday(id,user_id,name,target_date,created_at,updated_at)
+                VALUES (:id,:owner,'synthetic',current_date,now(),now())
+                """.trimIndent(),
+            ).param("id", UUID.randomUUID())
+            .param("owner", owner)
+            .update()
+
+    private fun visible(): List<UUID?> = jdbc.sql("SELECT id FROM dday").query(UUID::class.java).list()
+
+    private fun setting(): String = jdbc.sql("SELECT COALESCE(current_setting('app.user_id', true), '')").query(String::class.java).single()
+
+    private fun pid(): Int = jdbc.sql("SELECT pg_backend_pid()").query(Int::class.java).single()
+
+    private data class Session(
+        val id: UUID,
+        val subject: String,
+        val access: String,
+        val refresh: String,
+    )
+
+    companion object {
+        private val fixture by lazy { RlsFixture() }
+        private val schema get() = fixture.schema
+        private val role get() = fixture.role
+        private const val EVENT = """{"name":"Trip","date":"2027-01-01"}"""
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun databaseProperties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.datasource.url") { fixture.jdbcUrl }
+            registry.add("spring.datasource.username") { fixture.role }
+            registry.add("spring.datasource.password") { fixture.password }
+            registry.add("spring.flyway.url") { fixture.jdbcUrl }
+            registry.add("spring.flyway.user") { TestPostgres.user }
+            registry.add("spring.flyway.password") { TestPostgres.password }
+            registry.add("spring.flyway.schemas") { fixture.schema }
+            registry.add("spring.flyway.default-schema") { fixture.schema }
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun cleanFixture() {
+            fixture.close()
+        }
+    }
+}
+
+private class RlsFixture : AutoCloseable {
+    val schema = TestPostgres.schema()
+    val role = "rls_app_" + UUID.randomUUID().toString().replace("-", "")
+    private val migrationRole = "rls_owner_" + UUID.randomUUID().toString().replace("-", "")
+    val password = UUID.randomUUID().toString()
+    val jdbcUrl = TestPostgres.url + (if ("?" in TestPostgres.url) "&" else "?") + "currentSchema=$schema"
+
+    init {
+        Flyway
+            .configure()
+            .dataSource(TestPostgres.url, TestPostgres.user, TestPostgres.password)
+            .schemas(schema)
+            .defaultSchema(schema)
+            .javaMigrations(UtcTimestampMigration())
+            .load()
+            .migrate()
+        admin { statement ->
+            statement.execute(
+                "CREATE ROLE $role LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '$password'",
+            )
+            statement.execute("CREATE ROLE $migrationRole NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT")
+            statement.execute("ALTER SCHEMA $schema OWNER TO $migrationRole")
+            for (table in listOf(
+                "dday",
+                "holiday",
+                "app_user",
+                "social_account",
+                "device",
+                "account_device",
+                "login_session",
+                "login_log",
+                "refresh_token",
+                "admin_alert",
+                "flyway_schema_history",
+            )) {
+                statement.execute("ALTER TABLE $schema.$table OWNER TO $migrationRole")
+            }
+            statement.execute("ALTER TYPE $schema.device_platform OWNER TO $migrationRole")
+            statement.execute("GRANT USAGE ON SCHEMA $schema TO $role")
+            // Match current DatabaseMigration grants, including the known app_user DELETE gap.
+            statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON $schema.dday, $schema.holiday, $schema.refresh_token TO $role")
+            statement.execute(
+                "GRANT SELECT, INSERT, UPDATE ON $schema.app_user, $schema.social_account, $schema.device, " +
+                    "$schema.account_device, $schema.login_session TO $role",
+            )
+            statement.execute("GRANT SELECT, INSERT ON $schema.login_log, $schema.admin_alert TO $role")
+            statement.execute("GRANT UPDATE (delivery_status, finished_at) ON $schema.admin_alert TO $role")
+            statement.execute("GRANT USAGE ON TYPE $schema.device_platform TO $role")
+            statement.execute("GRANT SELECT ON $schema.flyway_schema_history TO $role")
+            statement.execute(
+                """
+                CREATE POLICY dday_owner ON $schema.dday FOR ALL TO $role
+                USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
+                WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
+                """.trimIndent(),
+            )
+            statement.execute("ALTER TABLE $schema.dday ENABLE ROW LEVEL SECURITY")
+        }
+    }
+
+    fun admin(action: (java.sql.Statement) -> Unit) {
+        DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+            connection.createStatement().use(action)
+        }
+    }
+
+    override fun close() {
+        admin {
+            it.execute("DROP SCHEMA $schema CASCADE")
+            it.execute("DROP ROLE $role")
+            it.execute("DROP ROLE $migrationRole")
+        }
+    }
+}
