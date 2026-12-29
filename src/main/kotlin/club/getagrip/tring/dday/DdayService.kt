@@ -1,10 +1,14 @@
 package club.getagrip.tring.dday
 
 import club.getagrip.tring.auth.AuthService
+import club.getagrip.tring.auth.AuthenticationRequiredException
 import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
 import club.getagrip.tring.time.StorageClock
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -23,7 +27,7 @@ class DdayService(
 ) {
     @Transactional
     fun create(request: DdayWriteRequest): DdayResponse {
-        val userId = currentUserId()
+        val userId = authService.currentUserId()
         val now = currentTime()
         val id = UUID.randomUUID()
         val name = requireName(request.name)
@@ -37,7 +41,17 @@ class DdayService(
                 createdAt = now,
                 updatedAt = now,
             )
-        ddays.insert(dday)
+        try {
+            ddays.insert(dday)
+        } catch (ex: DataIntegrityViolationException) {
+            // Withdrawal may commit after bearer authentication. Check the specific owner FK
+            // rather than re-reading the profile, or misclassifying another integrity failure.
+            val cause = ex.mostSpecificCause as? PSQLException
+            if (cause?.sqlState == PSQLState.FOREIGN_KEY_VIOLATION.state && cause.serverErrorMessage?.constraint == "fk_dday_user") {
+                throw AuthenticationRequiredException()
+            }
+            throw ex
+        }
         return dday.toApiResponse(LocalDate.now(calendar), name)
     }
 
@@ -50,7 +64,7 @@ class DdayService(
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
-        val userId = currentUserId()
+        val userId = authService.currentUserId()
         val offset = index.toLong() * pageSize.toLong()
         val today = LocalDate.now(calendar)
         val (total, content) =
@@ -89,14 +103,14 @@ class DdayService(
 
     @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse =
-        toResponse(ddays.findOwned(id, currentUserId()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
+        toResponse(ddays.findOwned(id, authService.currentUserId()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
 
     @Transactional
     fun update(
         id: UUID,
         request: DdayWriteRequest,
     ): DdayResponse {
-        val userId = currentUserId()
+        val userId = authService.currentUserId()
         val existing = ddays.findOwned(id, userId) ?: throw DdayNotFoundException()
         val name = requireName(request.name)
         val updated =
@@ -114,7 +128,7 @@ class DdayService(
 
     @Transactional
     fun delete(id: UUID) {
-        if (!ddays.deleteOwned(id, currentUserId())) {
+        if (!ddays.deleteOwned(id, authService.currentUserId())) {
             throw DdayNotFoundException()
         }
     }
@@ -131,8 +145,6 @@ class DdayService(
             }
         return dday.toApiResponse(today, name)
     }
-
-    private fun currentUserId(): UUID = authService.currentUser().id
 
     private fun currentTime(): Instant = clock.instant()
 
