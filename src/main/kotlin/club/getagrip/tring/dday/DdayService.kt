@@ -1,6 +1,5 @@
 package club.getagrip.tring.dday
 
-import club.getagrip.tring.auth.AuthService
 import club.getagrip.tring.auth.AuthenticationRequiredException
 import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
@@ -20,14 +19,14 @@ import java.util.UUID
 @Service
 class DdayService(
     private val ddays: DdayRepository,
-    private val authService: AuthService,
+    private val authenticatedScope: AuthenticatedDdayScope,
     @Qualifier("holidayClock") private val calendar: Clock,
     private val clock: StorageClock,
     private val crypto: DdayNameCrypto,
 ) {
     @Transactional
     fun create(request: DdayWriteRequest): DdayResponse {
-        val userId = authService.currentUserId()
+        val userId = authenticatedScope.bind()
         val now = currentTime()
         val id = UUID.randomUUID()
         val name = requireName(request.name)
@@ -64,7 +63,7 @@ class DdayService(
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
-        val userId = authService.currentUserId()
+        val userId = authenticatedScope.bind()
         val offset = index.toLong() * pageSize.toLong()
         val today = LocalDate.now(calendar)
         val (total, content) =
@@ -93,24 +92,24 @@ class DdayService(
 
     @Transactional(readOnly = true)
     fun listOwnedBetween(
-        userId: UUID,
         start: LocalDate,
         end: LocalDate,
     ): List<DdayResponse> {
+        val userId = authenticatedScope.bind()
         val today = LocalDate.now(calendar)
         return ddays.listOwnedBetween(userId, start, end).map { toResponse(it, today) }
     }
 
     @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse =
-        toResponse(ddays.findOwned(id, authService.currentUserId()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
+        toResponse(ddays.findOwned(id, authenticatedScope.bind()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
 
     @Transactional
     fun update(
         id: UUID,
         request: DdayWriteRequest,
     ): DdayResponse {
-        val userId = authService.currentUserId()
+        val userId = authenticatedScope.bind()
         val existing = ddays.findOwned(id, userId) ?: throw DdayNotFoundException()
         val name = requireName(request.name)
         val updated =
@@ -128,7 +127,7 @@ class DdayService(
 
     @Transactional
     fun delete(id: UUID) {
-        if (!ddays.deleteOwned(id, authService.currentUserId())) {
+        if (!ddays.deleteOwned(id, authenticatedScope.bind())) {
             throw DdayNotFoundException()
         }
     }
