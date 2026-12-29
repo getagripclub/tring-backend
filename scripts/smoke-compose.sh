@@ -3,12 +3,13 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Override any inherited application credentials and port; this stack is disposable.
-export TRING_DB_ADMIN_PASSWORD TRING_MIGRATION_DB_PASSWORD TRING_DB_PASSWORD JWT_SECRET TRING_DDAY_KEYRING TRING_DDAY_BACKFILL_ENABLED
+export TRING_DB_ADMIN_PASSWORD TRING_MIGRATION_DB_PASSWORD TRING_DB_PASSWORD JWT_SECRET TRING_DDAY_KEYRING TRING_TAG_NAME_INDEX_KEY TRING_DDAY_BACKFILL_ENABLED
 TRING_DB_ADMIN_PASSWORD="$(openssl rand -hex 32)"
 TRING_MIGRATION_DB_PASSWORD="$(openssl rand -hex 32)"
 TRING_DB_PASSWORD="$(openssl rand -hex 32)"
 JWT_SECRET="$(openssl rand -hex 32)"
 TRING_DDAY_KEYRING="1:$(openssl rand -hex 32)"
+TRING_TAG_NAME_INDEX_KEY="$(openssl rand -hex 32)"
 TRING_DDAY_BACKFILL_ENABLED=false
 export TRING_HTTP_PORT=0 DATA_GO_KR_SERVICE_KEY='' ADMIN_API_TOKEN=''
 export OAUTH_GOOGLE_CLIENT_IDS='' OAUTH_APPLE_CLIENT_IDS='' OAUTH_KAKAO_CLIENT_IDS='' OAUTH_NAVER_CLIENT_IDS=''
@@ -109,7 +110,7 @@ for service in app migrate; do
     if [[ "$service" == app ]]; then
         ! grep -qx TRING_MIGRATION_DB_PASSWORD <<< "$keys"
     else
-        ! grep -Eq '^TRING_DB_PASSWORD$|^JWT_SECRET$|^TRING_DDAY_KEYRING$' <<< "$keys"
+        ! grep -Eq '^TRING_DB_PASSWORD$|^JWT_SECRET$|^TRING_DDAY_KEYRING$|^TRING_TAG_NAME_INDEX_KEY$' <<< "$keys"
     fi
 done
 printf 'Runtime CRUD, denied DDL/role escalation/history writes, and credential separation passed.\n'

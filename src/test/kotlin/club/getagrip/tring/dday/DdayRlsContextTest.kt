@@ -4,6 +4,8 @@ import club.getagrip.dday.time.UtcTimestampMigration
 import club.getagrip.tring.auth.AuthHttp
 import club.getagrip.tring.auth.AuthenticationRequiredException
 import club.getagrip.tring.auth.oauthLoginJson
+import club.getagrip.tring.crypto.DdayTagNameIndex
+import club.getagrip.tring.database.verifyTagNameIndexKey
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -32,6 +34,7 @@ import tring.testsupport.TestPostgres
 import java.sql.DriverManager
 import java.time.LocalDate
 import java.util.UUID
+import javax.sql.DataSource
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -47,6 +50,7 @@ class DdayRlsContextTest(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val ddays: DdayService,
     @Autowired private val backfill: DdayNameBackfillService,
+    @Autowired private val dataSource: DataSource,
     @Autowired transactionManager: PlatformTransactionManager,
 ) {
     @MockitoSpyBean
@@ -447,9 +451,21 @@ class DdayRlsContextTest(
         assertThat(jdbc.sql("DELETE FROM dday_tag").update()).isZero()
         assertThat(jdbc.sql("DELETE FROM dday_tag_assignment").update()).isZero()
         assertThatThrownBy {
+            jdbc.sql("UPDATE dday_tag_index_key SET key_marker=key_marker").update()
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { jdbc.sql("DELETE FROM dday_tag_index_key").update() }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { jdbc.sql("TRUNCATE dday_tag_index_key").update() }.isInstanceOf(DataAccessException::class.java)
+        val key = DdayTagNameIndex.fromKey("cd".repeat(32))
+        verifyTagNameIndexKey(dataSource, key.keyMarker())
+        assertThatThrownBy { verifyTagNameIndexKey(dataSource, DdayTagNameIndex.fromKey("ef".repeat(32)).keyMarker()) }
+            .isInstanceOf(IllegalStateException::class.java)
+            .hasMessageContaining("does not match")
+        verifyTagNameIndexKey(dataSource, key.keyMarker())
+        assertThatThrownBy {
             jdbc
-                .sql("INSERT INTO dday_tag (id,user_id,name_ciphertext,color) VALUES (:i,:u,'fixture','#ABCDEF')")
-                .param("i", UUID.randomUUID())
+                .sql(
+                    "INSERT INTO dday_tag (id,user_id,name_ciphertext,name_hash,color) VALUES (:i,:u,'fixture',decode(repeat('11',32),'hex'),'#ABCDEF')",
+                ).param("i", UUID.randomUUID())
                 .param("u", owner.id)
                 .update()
         }.isInstanceOf(DataAccessException::class.java)
@@ -495,8 +511,9 @@ class DdayRlsContextTest(
             tx.executeWithoutResult {
                 scope.bind()
                 jdbc
-                    .sql("INSERT INTO dday_tag (id,user_id,name_ciphertext,color) VALUES (:i,:u,'fixture','#ABCDEF')")
-                    .param("i", UUID.randomUUID())
+                    .sql(
+                        "INSERT INTO dday_tag (id,user_id,name_ciphertext,name_hash,color) VALUES (:i,:u,'fixture',decode(repeat('11',32),'hex'),'#ABCDEF')",
+                    ).param("i", UUID.randomUUID())
                     .param("u", other.id)
                     .update()
             }
@@ -640,6 +657,7 @@ private class RlsFixture : AutoCloseable {
                 "dday",
                 "dday_tag",
                 "dday_tag_assignment",
+                "dday_tag_index_key",
                 "holiday",
                 "app_user",
                 "social_account",
@@ -658,7 +676,8 @@ private class RlsFixture : AutoCloseable {
             // Match current DatabaseMigration grants, with command-specific RLS on account DELETE.
             statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON $schema.dday, $schema.holiday, $schema.refresh_token TO $role")
             statement.execute("GRANT SELECT, INSERT, DELETE ON $schema.dday_tag, $schema.dday_tag_assignment TO $role")
-            statement.execute("GRANT UPDATE (name_ciphertext, color) ON $schema.dday_tag TO $role")
+            statement.execute("GRANT UPDATE (name_ciphertext, name_hash, color) ON $schema.dday_tag TO $role")
+            statement.execute("GRANT SELECT, INSERT ON $schema.dday_tag_index_key TO $role")
             statement.execute(
                 "GRANT SELECT, INSERT, UPDATE ON $schema.social_account, $schema.device, " +
                     "$schema.account_device, $schema.login_session TO $role",

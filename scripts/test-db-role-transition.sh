@@ -15,6 +15,7 @@ runtime="$(openssl rand -hex 32)"
 migration="$(openssl rand -hex 32)"
 jwt="$(openssl rand -hex 32)"
 keyring="1:$(openssl rand -hex 32)"
+tagindex="$(openssl rand -hex 32)"
 tmp="$(mktemp -d)"
 container="$(docker run --detach --rm --publish 127.0.0.1::5432 \
     --tmpfs /var/lib/postgresql/data -e POSTGRES_DB=tring -e POSTGRES_USER=tring \
@@ -69,6 +70,7 @@ VALUES ('33333333-3333-4333-8333-333333333333','11111111-1111-4111-8111-11111111
 ALTER TABLE dday OWNER TO tring;
 ALTER TABLE dday_tag OWNER TO tring;
 ALTER TABLE dday_tag_assignment OWNER TO tring;
+ALTER TABLE dday_tag_index_key OWNER TO tring;
 ALTER TABLE app_user OWNER TO tring;
 ALTER TABLE social_account OWNER TO tring;
 ALTER TABLE refresh_token OWNER TO tring;
@@ -106,7 +108,7 @@ SQL
 runtime_sql < scripts/verify-db-runtime.sql
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 env -i PATH="$PATH" HOME="$tmp" TRING_DB_URL="$url" TRING_DB_USER=tring_app TRING_DB_PASSWORD="$runtime" JWT_SECRET="$jwt" \
-    TRING_DDAY_KEYRING="$keyring" DATA_GO_KR_SERVICE_KEY='' TRING_DDAY_BACKFILL_ENABLED=false \
+    TRING_DDAY_KEYRING="$keyring" TRING_TAG_NAME_INDEX_KEY="$tagindex" DATA_GO_KR_SERVICE_KEY='' TRING_DDAY_BACKFILL_ENABLED=false \
     java -jar "$jar" --server.address=127.0.0.1 --server.port="$port" > "$tmp/app.log" 2>&1 &
 pid=$!
 for _ in $(seq 1 60); do
@@ -162,11 +164,11 @@ PY
 kill "$pid"; wait "$pid" || true; pid=''
 # Fail closed with a privileged or incomplete runtime even outside of Compose.
 TRING_TEST_HOME="$tmp" TRING_TEST_JAR="$jar" TRING_TEST_URL="$url" TRING_TEST_ADMIN="$admin" TRING_TEST_RUNTIME="$runtime" \
-    TRING_TEST_JWT="$jwt" TRING_TEST_KEYRING="$keyring" python3 - <<'PYFAIL'
+    TRING_TEST_JWT="$jwt" TRING_TEST_KEYRING="$keyring" TRING_TEST_TAG_INDEX="$tagindex" python3 - <<'PYFAIL'
 import os, subprocess
 source=os.environ
 env={'PATH':source['PATH'],'HOME':source['TRING_TEST_HOME'],'TRING_DB_URL':source['TRING_TEST_URL'],
-     'JWT_SECRET':source['TRING_TEST_JWT'],'TRING_DDAY_KEYRING':source['TRING_TEST_KEYRING'],'DATA_GO_KR_SERVICE_KEY':''}
+     'JWT_SECRET':source['TRING_TEST_JWT'],'TRING_DDAY_KEYRING':source['TRING_TEST_KEYRING'],'TRING_TAG_NAME_INDEX_KEY':source['TRING_TEST_TAG_INDEX'],'DATA_GO_KR_SERVICE_KEY':''}
 jar=source['TRING_TEST_JAR']
 def reject(user,password,reason,*args):
     result=subprocess.run(['java','-jar',jar,'--server.port=0',*args],
@@ -177,6 +179,20 @@ reject('tring',source['TRING_TEST_ADMIN'],'Database role is not the separately p
 reject('tring_app',source['TRING_TEST_RUNTIME'],'Runtime database validation cannot be disabled','--spring.flyway.enabled=false')
 reject('tring_app',source['TRING_TEST_RUNTIME'],'Runtime Flyway must use the application datasource','--spring.flyway.user=tring')
 print('Privileged runtime and validation-bypass configuration rejected.')
+def reject_index_key(value,reason):
+    configured={**env,'TRING_DB_USER':'tring_app','TRING_DB_PASSWORD':source['TRING_TEST_RUNTIME']}
+    if value is None: del configured['TRING_TAG_NAME_INDEX_KEY']
+    else: configured['TRING_TAG_NAME_INDEX_KEY']=value
+    result=subprocess.run(['java','-jar',jar,'--server.port=0'],
+        env=configured, stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=40)
+    assert result.returncode != 0 and reason in result.stdout, (reason,result.returncode)
+    assert source['TRING_TEST_TAG_INDEX'] not in result.stdout
+reject_index_key(None,'TRING_TAG_NAME_INDEX_KEY is required')
+reject_index_key('invalid-fixture','TRING_TAG_NAME_INDEX_KEY is required')
+original=source['TRING_TEST_TAG_INDEX']
+different=('0' if original[0]!='0' else '1')+original[1:]
+reject_index_key(different,'does not match the persisted tag-name index key')
+print('Missing, invalid, and mismatched tag-index keys prevented runtime startup.')
 PYFAIL
 if env -i PATH="$PATH" HOME="$tmp" TRING_DB_URL="$url" TRING_MIGRATION_DB_PASSWORD=deliberately-invalid-test-password \
     java -jar "$jar" --migrate-db > "$tmp/bad-migration.log" 2>&1; then
@@ -185,7 +201,7 @@ fi
 # Simulate missing migration history only in the disposable stack.
 admin_sql -c "DELETE FROM public.flyway_schema_history WHERE version = '8'"
 env -i PATH="$PATH" HOME="$tmp" TRING_TEST_JAR="$jar" TRING_DB_URL="$url" TRING_DB_USER=tring_app TRING_DB_PASSWORD="$runtime" \
-    JWT_SECRET="$jwt" TRING_DDAY_KEYRING="$keyring" DATA_GO_KR_SERVICE_KEY='' python3 - <<'PYPENDING'
+    JWT_SECRET="$jwt" TRING_DDAY_KEYRING="$keyring" TRING_TAG_NAME_INDEX_KEY="$tagindex" DATA_GO_KR_SERVICE_KEY='' python3 - <<'PYPENDING'
 import os, subprocess
 result=subprocess.run(['java','-jar',os.environ['TRING_TEST_JAR'],'--server.port=0'],
     stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=40)

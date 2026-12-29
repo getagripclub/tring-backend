@@ -9,6 +9,7 @@ internal data class StoredDdayTag(
     val id: UUID,
     val userId: UUID,
     val nameCiphertext: String,
+    val nameHash: ByteArray,
     val color: String,
 ) {
     override fun toString(): String = "StoredDdayTag([redacted])"
@@ -18,14 +19,11 @@ internal data class StoredDdayTag(
 class DdayTagRepository(
     private val jdbc: JdbcClient,
 ) {
-    // A serialized name mutation compares decrypted names even across AES key rotation.
-    // Other mutations lock the same owner first to avoid racing account withdrawal.
-    internal fun lockOwner(
-        owner: UUID,
-        exclusiveNameMutation: Boolean,
-    ): Boolean =
+    // Lock the identity before child rows, matching the withdrawal cascade order.
+    // The unique blind index, not an exclusive account lock, serializes equal names.
+    internal fun lockOwner(owner: UUID): Boolean =
         jdbc
-            .sql("SELECT id FROM app_user WHERE id = :owner " + if (exclusiveNameMutation) "FOR NO KEY UPDATE" else "FOR KEY SHARE")
+            .sql("SELECT id FROM app_user WHERE id = :owner FOR KEY SHARE")
             .param("owner", owner)
             .query(UUID::class.java)
             .optional()
@@ -33,7 +31,7 @@ class DdayTagRepository(
 
     internal fun list(owner: UUID): List<StoredDdayTag> =
         jdbc
-            .sql("SELECT id, user_id, name_ciphertext, color FROM dday_tag WHERE user_id = :owner")
+            .sql("SELECT id, user_id, name_ciphertext, name_hash, color FROM dday_tag WHERE user_id = :owner")
             .param("owner", owner)
             .query { rs, _ -> rs.toTag() }
             .list()
@@ -43,7 +41,7 @@ class DdayTagRepository(
         id: UUID,
     ): StoredDdayTag? =
         jdbc
-            .sql("SELECT id, user_id, name_ciphertext, color FROM dday_tag WHERE user_id = :owner AND id = :id FOR UPDATE")
+            .sql("SELECT id, user_id, name_ciphertext, name_hash, color FROM dday_tag WHERE user_id = :owner AND id = :id FOR UPDATE")
             .param("owner", owner)
             .param("id", id)
             .query { rs, _ -> rs.toTag() }
@@ -52,22 +50,29 @@ class DdayTagRepository(
 
     internal fun insert(tag: StoredDdayTag) {
         jdbc
-            .sql("INSERT INTO dday_tag (id, user_id, name_ciphertext, color) VALUES (:id, :owner, :name, :color)")
+            .sql("INSERT INTO dday_tag (id, user_id, name_ciphertext, name_hash, color) VALUES (:id, :owner, :name, :hash, :color)")
             .param("id", tag.id)
             .param("owner", tag.userId)
             .param("name", tag.nameCiphertext)
+            .param("hash", tag.nameHash)
             .param("color", tag.color)
             .update()
     }
 
-    internal fun update(tag: StoredDdayTag): Boolean =
-        jdbc
-            .sql("UPDATE dday_tag SET name_ciphertext = :name, color = :color WHERE user_id = :owner AND id = :id")
-            .param("name", tag.nameCiphertext)
-            .param("color", tag.color)
-            .param("owner", tag.userId)
-            .param("id", tag.id)
-            .update() == 1
+    internal fun update(
+        tag: StoredDdayTag,
+        nameChanged: Boolean,
+    ): Boolean {
+        val nameUpdate = if (nameChanged) ", name_ciphertext = :name, name_hash = :hash" else ""
+        val statement =
+            jdbc
+                .sql("UPDATE dday_tag SET color = :color$nameUpdate WHERE user_id = :owner AND id = :id")
+                .param("color", tag.color)
+                .param("owner", tag.userId)
+                .param("id", tag.id)
+        if (nameChanged) statement.param("name", tag.nameCiphertext).param("hash", tag.nameHash)
+        return statement.update() == 1
+    }
 
     internal fun delete(
         owner: UUID,
@@ -112,7 +117,7 @@ class DdayTagRepository(
         jdbc
             .sql(
                 """
-                SELECT t.id, t.user_id, t.name_ciphertext, t.color
+                SELECT t.id, t.user_id, t.name_ciphertext, t.name_hash, t.color
                 FROM dday_tag t JOIN dday_tag_assignment a ON a.user_id = t.user_id AND a.tag_id = t.id
                 WHERE t.user_id = :owner AND a.dday_id = :dday
                 """.trimIndent(),
@@ -146,6 +151,7 @@ class DdayTagRepository(
             id = getObject("id", UUID::class.java),
             userId = getObject("user_id", UUID::class.java),
             nameCiphertext = getString("name_ciphertext"),
+            nameHash = getBytes("name_hash"),
             color = getString("color"),
         )
 }

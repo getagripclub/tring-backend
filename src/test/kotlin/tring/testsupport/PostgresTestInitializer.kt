@@ -1,5 +1,7 @@
 package tring.testsupport
 
+import club.getagrip.tring.crypto.DdayTagNameIndex
+import club.getagrip.tring.database.verifyTagNameIndexKey
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy
 import org.springframework.context.ApplicationContextInitializer
@@ -8,6 +10,7 @@ import org.springframework.context.support.GenericApplicationContext
 import org.springframework.test.context.support.TestPropertySourceUtils
 import java.sql.DriverManager
 import java.util.UUID
+import javax.sql.DataSource
 
 internal object TestPostgres {
     val url: String
@@ -55,7 +58,15 @@ class PostgresTestInitializer : ApplicationContextInitializer<ConfigurableApplic
         // This fixture owns its disposable schema. Production uses a validate-only strategy.
         TestPostgres.prepareRuntimeRole()
         val migration = RootBeanDefinition(FlywayMigrationStrategy::class.java)
-        migration.setInstanceSupplier { FlywayMigrationStrategy { it.migrate() } }
+        migration.setInstanceSupplier {
+            FlywayMigrationStrategy {
+                it.migrate()
+                verifyTagNameIndexKey(
+                    context.getBean(DataSource::class.java),
+                    context.getBean(DdayTagNameIndex::class.java).keyMarker(),
+                )
+            }
+        }
         migration.isPrimary = true
         (context as GenericApplicationContext).registerBeanDefinition("testSchemaMigration", migration)
         val schema = TestPostgres.schema()

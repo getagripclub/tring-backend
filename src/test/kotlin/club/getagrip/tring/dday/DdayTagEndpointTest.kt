@@ -45,23 +45,54 @@ class DdayTagEndpointTest(
         assertThat(first.path("color").asString()).isEqualTo("#ABC123")
         assertThat(first.has("userId")).isFalse()
         assertThat(first.has("nameCiphertext")).isFalse()
+        assertThat(first.has("nameHash")).isFalse()
         assertThat(ciphertext(firstId)).doesNotContain("Z-private").isNotEqualTo(ciphertext(otherId))
+        assertThat(nameHash(firstId)).hasSize(32).isNotEqualTo(nameHash(otherId))
         assertThat(http.post("/dday-tags", """{"name":"Z-private","color":"#000000"}""", owner.access).status).isEqualTo(409)
         assertThat(names(json(http.get("/dday-tags", owner.access), 200))).containsExactly("A-private", "Z-private")
         val originalCiphertext = ciphertext(firstId)
+        val originalHash = nameHash(firstId)
         val changedColor = json(http.patch("/dday-tags/$firstId", """{"color":"#ff00ff"}""", owner.access), 200)
         assertThat(changedColor.path("name").asString()).isEqualTo("Z-private")
         assertThat(changedColor.path("color").asString()).isEqualTo("#FF00FF")
         assertThat(ciphertext(firstId)).isEqualTo(originalCiphertext)
+        assertThat(nameHash(firstId)).isEqualTo(originalHash)
         val renamed = json(http.patch("/dday-tags/$firstId", """{"name":"New-private"}""", owner.access), 200)
         assertThat(renamed.path("name").asString()).isEqualTo("New-private")
         assertThat(renamed.path("color").asString()).isEqualTo("#FF00FF")
         assertThat(ciphertext(firstId)).doesNotContain("New-private").isNotEqualTo(originalCiphertext)
+        assertThat(nameHash(firstId)).isNotEqualTo(originalHash)
         assertThat(http.patch("/dday-tags/$firstId", """{"name":"A-private"}""", owner.access).status).isEqualTo(409)
         assertThat(http.patch("/dday-tags/$firstId", """{"name":"Both","color":"#000000"}""", owner.access).status).isEqualTo(200)
         assertThat(names(json(http.get("/dday-tags", owner.access), 200))).containsExactly("A-private", "Both")
         assertThat(http.delete("/dday-tags/${second.path("id").asString()}", owner.access).status).isEqualTo(204)
         assertThat(names(json(http.get("/dday-tags", other.access), 200))).containsExactly("Z-private")
+    }
+
+    @Test
+    fun `blind index remains stable on exact normalized name and writes need not scan other tags`() {
+        val owner = login()
+        val first = createTag(owner, "same").path("id").asString()
+        val firstHash = nameHash(first)
+        val firstCipher = ciphertext(first)
+        assertThat(http.delete("/dday-tags/$first", owner.access).status).isEqualTo(204)
+        val replacement = createTag(owner, "  same  ").path("id").asString()
+        assertThat(nameHash(replacement)).isEqualTo(firstHash)
+        assertThat(ciphertext(replacement)).isNotEqualTo(firstCipher)
+        val caseVariant = createTag(owner, "Same").path("id").asString()
+        assertThat(nameHash(caseVariant)).isNotEqualTo(firstHash)
+        // A corrupt unrelated record is not touched by create or rename, unlike a full
+        // decrypted scan. Reads fail closed if the stored equality index is tampered.
+        jdbc
+            .sql("UPDATE dday_tag SET name_hash=decode(repeat('22',32),'hex') WHERE id=:id")
+            .param("id", UUID.fromString(caseVariant))
+            .update()
+        val fresh = createTag(owner, "fresh").path("id").asString()
+        assertThat(http.patch("/dday-tags/$fresh", """{"name":"renamed"}""", owner.access).status).isEqualTo(200)
+        assertThat(http.post("/dday-tags", """{"name":"same","color":"#000000"}""", owner.access).status).isEqualTo(409)
+        val corrupt = http.get("/dday-tags", owner.access)
+        assertThat(corrupt.status).isEqualTo(500)
+        assertThat(corrupt.body).doesNotContain("Same").doesNotContain("2222222222222222")
     }
 
     @Test
@@ -171,6 +202,12 @@ class DdayTagEndpointTest(
         val b = createTag(owner, "b").path("id").asString()
         assertThat(
             race(
+                { http.patch("/dday-tags/$a", """{"name":"b"}""", owner.access) },
+                { http.patch("/dday-tags/$b", """{"name":"a"}""", owner.access) },
+            ).map { it.status },
+        ).containsExactly(409, 409)
+        assertThat(
+            race(
                 { http.patch("/dday-tags/$a", """{"name":"same"}""", owner.access) },
                 { http.patch("/dday-tags/$b", """{"name":"same"}""", owner.access) },
             ).map { it.status },
@@ -252,6 +289,13 @@ class DdayTagEndpointTest(
     ) {
         json(http.put("/ddays/$dday/tags", """{"tagIds":[${ids.joinToString(",") { "\"$it\"" }}]}""", session.access), 200)
     }
+
+    private fun nameHash(id: String): ByteArray =
+        jdbc
+            .sql("SELECT name_hash FROM dday_tag WHERE id=:id")
+            .param("id", UUID.fromString(id))
+            .query { rs, _ -> rs.getBytes(1) }
+            .single()
 
     private fun ciphertext(id: String): String =
         jdbc

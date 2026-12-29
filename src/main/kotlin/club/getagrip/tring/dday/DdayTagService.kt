@@ -1,10 +1,16 @@
 package club.getagrip.tring.dday
 
 import club.getagrip.tring.auth.AuthenticationRequiredException
+import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
+import club.getagrip.tring.crypto.DdayTagNameIndex
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -13,6 +19,7 @@ class DdayTagService(
     private val tags: DdayTagRepository,
     private val authenticatedScope: AuthenticatedDdayScope,
     private val crypto: DdayNameCrypto,
+    private val nameIndex: DdayTagNameIndex,
 ) {
     @Transactional(readOnly = true)
     fun list(): List<DdayTagResponse> = tags.list(authenticatedScope.bind()).responses()
@@ -21,10 +28,11 @@ class DdayTagService(
     fun create(request: DdayTagCreateRequest): DdayTagResponse {
         val name = requireName(request.name)
         val color = requireColor(request.color)
-        val owner = lockOwner(exclusiveNameMutation = true)
-        requireUniqueName(owner, name)
+        val owner = lockOwner()
         val id = UUID.randomUUID()
-        tags.insert(StoredDdayTag(id, owner, crypto.encryptTagName(owner, id, name), color))
+        rejectDuplicate {
+            tags.insert(StoredDdayTag(id, owner, crypto.encryptTagName(owner, id, name), nameIndex.hash(owner, name), color))
+        }
         return DdayTagResponse(id, name, color)
     }
 
@@ -36,26 +44,27 @@ class DdayTagService(
         if (!request.nameSpecified && !request.colorSpecified) throw EmptyDdayTagPatchException()
         val replacementName = if (request.nameSpecified) requireName(request.name) else null
         val replacementColor = if (request.colorSpecified) requireColor(request.color) else null
-        val owner = lockOwner(exclusiveNameMutation = request.nameSpecified)
+        val owner = lockOwner()
         val current = tags.findOwned(owner, id) ?: throw DdayTagNotFoundException()
-        val existingName = crypto.decryptTagName(owner, id, current.nameCiphertext)
-        if (replacementName != null && replacementName != existingName) {
-            requireUniqueName(owner, replacementName, except = id)
-        }
+        val existingName = current.verifiedName()
         val name = replacementName ?: existingName
         val color = replacementColor ?: current.color
-        val updated =
-            current.copy(
-                nameCiphertext = if (name == existingName) current.nameCiphertext else crypto.encryptTagName(owner, id, name),
-                color = color,
-            )
-        if (updated != current && !tags.update(updated)) throw DdayTagNotFoundException()
+        val nameChanged = name != existingName
+        if (nameChanged || color != current.color) {
+            val updated =
+                current.copy(
+                    nameCiphertext = if (nameChanged) crypto.encryptTagName(owner, id, name) else current.nameCiphertext,
+                    nameHash = if (nameChanged) nameIndex.hash(owner, name) else current.nameHash,
+                    color = color,
+                )
+            if (!rejectDuplicate { tags.update(updated, nameChanged) }) throw DdayTagNotFoundException()
+        }
         return DdayTagResponse(id, name, color)
     }
 
     @Transactional
     fun delete(id: UUID) {
-        if (!tags.delete(lockOwner(exclusiveNameMutation = false), id)) throw DdayTagNotFoundException()
+        if (!tags.delete(lockOwner(), id)) throw DdayTagNotFoundException()
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -74,7 +83,7 @@ class DdayTagService(
             throw InvalidDdayTagAssignmentException()
         }
         val ids = selection.filterNotNull().distinct()
-        val owner = lockOwner(exclusiveNameMutation = false)
+        val owner = lockOwner()
         // Acquire owner, D-Day, then selected tag locks. DELETE of a tag waits for the
         // selected key lock, and concurrent replacements serialize on their D-Day row.
         if (!tags.existsDday(owner, dday, lock = true)) throw DdayNotFoundException()
@@ -83,26 +92,34 @@ class DdayTagService(
         return tags.assigned(owner, dday).responses()
     }
 
-    private fun lockOwner(exclusiveNameMutation: Boolean): UUID {
+    private fun lockOwner(): UUID {
         val owner = authenticatedScope.bind()
-        if (!tags.lockOwner(owner, exclusiveNameMutation)) throw AuthenticationRequiredException()
+        if (!tags.lockOwner(owner)) throw AuthenticationRequiredException()
         return owner
     }
 
-    private fun requireUniqueName(
-        owner: UUID,
-        name: String,
-        except: UUID? = null,
-    ) {
-        if (tags.list(owner).any { it.id != except && crypto.decryptTagName(owner, it.id, it.nameCiphertext) == name }) {
-            throw DuplicateDdayTagNameException()
+    private fun <T> rejectDuplicate(action: () -> T): T =
+        try {
+            action()
+        } catch (ex: DataIntegrityViolationException) {
+            val cause = ex.mostSpecificCause as? PSQLException
+            if (cause != null && cause.sqlState == PSQLState.UNIQUE_VIOLATION.state &&
+                cause.serverErrorMessage?.constraint == "uq_dday_tag_owner_name_hash"
+            ) {
+                throw DuplicateDdayTagNameException()
+            }
+            throw ex
         }
+
+    private fun StoredDdayTag.verifiedName(): String {
+        val name = crypto.decryptTagName(userId, id, nameCiphertext)
+        if (!MessageDigest.isEqual(nameHash, nameIndex.hash(userId, name))) throw DdayCryptoException()
+        return name
     }
 
     private fun List<StoredDdayTag>.responses(): List<DdayTagResponse> =
-        map {
-            DdayTagResponse(it.id, crypto.decryptTagName(it.userId, it.id, it.nameCiphertext), it.color)
-        }.sortedWith(compareBy({ it.name }, { it.id.toString() }))
+        map { DdayTagResponse(it.id, it.verifiedName(), it.color) }
+            .sortedWith(compareBy({ it.name }, { it.id.toString() }))
 
     private fun requireName(raw: String?): String =
         raw?.trim()?.takeIf {

@@ -25,14 +25,14 @@ Docker with Compose to run the stack. Use JDK 25 for host-side development and t
 
 ```bash
 cp .env.example .env
-# Set the three independent DB passwords, JWT_SECRET and TRING_DDAY_KEYRING in .env.
+# Set the three independent DB passwords, JWT_SECRET, TRING_DDAY_KEYRING, and TRING_TAG_NAME_INDEX_KEY in .env.
 docker compose up --build -d
 curl -f http://localhost:8080/actuator/health
 ```
 
 PostgreSQL starts first; a one-shot role provisioning job and a separate Flyway migration job must succeed before the app starts. The app uses only the restricted runtime role and validates the applied migration history. See [database role separation](docs/database-role-separation.md). PostgreSQL is not published to the host. Its named volume keeps data across `docker compose down`; do not use `down -v` for data you want to keep. The HTTP port is published to loopback; put a reverse proxy in front for remote access. This creates a new PostgreSQL database and does not import an existing H2 file. Back up and separately verify a data transfer before switching a live deployment. See the [synthetic transfer and rollback rehearsal](docs/database-cutover-rehearsal.md) and [D-Day title encryption rollout](docs/dday-name-encryption.md).
 
-For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, and `TRING_DDAY_KEYRING` for a reachable PostgreSQL server, then use `./gradlew bootRun` after provisioning and running the separate migration job (the packaged JAR supports `--migrate-db`).
+For host-side development, set `TRING_DB_URL`, `TRING_DB_USER`, `TRING_DB_PASSWORD`, `TRING_DDAY_KEYRING`, and `TRING_TAG_NAME_INDEX_KEY` for a reachable PostgreSQL server, then use `./gradlew bootRun` after provisioning and running the separate migration job (the packaged JAR supports `--migrate-db`).
 
 ## Migrations and tests
 
@@ -283,6 +283,7 @@ D-Days include visible single dates in the month and visible recurring occurrenc
 | --- | --- | --- |
 | `JWT_SECRET` | none | HMAC key, UTF-8, at least 32 bytes. Do not commit it. |
 | `TRING_DDAY_KEYRING` | required | Separate AES-256 keyring, first key active. See [provisioning and rotation](docs/dday-name-encryption.md). |
+| `TRING_TAG_NAME_INDEX_KEY` | required | Stable independent HMAC-SHA256 key, 64 hex digits. Generate once, preserve across all app slots and restarts; see [tag key lifecycle](docs/dday-tags.md#키-프로비저닝-및-회전). |
 | `TRING_DDAY_BACKFILL_ENABLED` | false | Explicitly enable the bounded legacy name migration after release review. |
 | `JWT_ACCESS_TTL` | `30m` | Access token lifetime. A Spring `Duration`, such as `30m` or `1h`. |
 | `JWT_REFRESH_TTL` | `14d` | Refresh token lifetime. |
@@ -298,7 +299,8 @@ When `JWT_SECRET` is unset, any profile other than `prod` generates an ephemeral
 
 ```bash
 export JWT_SECRET="$(openssl rand -base64 32)"
-# Set TRING_DDAY_KEYRING from your existing private runtime secret; do not regenerate on restart.
+# Set TRING_DDAY_KEYRING and TRING_TAG_NAME_INDEX_KEY from existing private runtime secrets.
+# Generate independent values once; do not regenerate on restart.
 export JWT_ACCESS_TTL=30m
 export JWT_REFRESH_TTL=14d
 export OAUTH_GOOGLE_CLIENT_IDS='google-web-client-id,google-ios-client-id'
@@ -325,7 +327,8 @@ export API_DOCS_USERNAME='docs-admin'
 export API_DOCS_PASSWORD="$(openssl rand -base64 32)"
 export API_DOCS_ENABLED=true
 export JWT_SECRET="$(openssl rand -base64 32)"
-# Set TRING_DDAY_KEYRING from your existing private runtime secret; do not regenerate on restart.
+# Set TRING_DDAY_KEYRING and TRING_TAG_NAME_INDEX_KEY from existing private runtime secrets.
+# Generate independent values once; do not regenerate on restart.
 ./gradlew bootRun
 ```
 
@@ -335,7 +338,8 @@ export JWT_SECRET="$(openssl rand -base64 32)"
 export API_DOCS_USERNAME='docs-admin'
 export API_DOCS_PASSWORD="$(openssl rand -base64 32)"
 export JWT_SECRET="$(openssl rand -base64 32)"
-# Set TRING_DDAY_KEYRING from your existing private runtime secret; do not regenerate on restart.
+# Set TRING_DDAY_KEYRING and TRING_TAG_NAME_INDEX_KEY from existing private runtime secrets.
+# Generate independent values once; do not regenerate on restart.
 export SPRING_PROFILES_ACTIVE=local
 ./gradlew bootRun
 ```

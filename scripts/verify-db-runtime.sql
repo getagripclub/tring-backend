@@ -50,6 +50,8 @@ BEGIN
        NOT has_table_privilege(current_user,'public.dday_tag','DELETE') OR
        has_table_privilege(current_user,'public.dday_tag','UPDATE,TRUNCATE') OR
        NOT has_column_privilege(current_user,'public.dday_tag','name_ciphertext','UPDATE') OR
+       NOT has_column_privilege(current_user,'public.dday_tag','name_hash','UPDATE') OR
+       has_column_privilege(current_user,'public.dday_tag','index_key','UPDATE') OR
        NOT has_column_privilege(current_user,'public.dday_tag','color','UPDATE') OR
        has_column_privilege(current_user,'public.dday_tag','id','UPDATE') OR
        has_column_privilege(current_user,'public.dday_tag','user_id','UPDATE') OR
@@ -60,6 +62,14 @@ BEGIN
        has_any_column_privilege(current_user,'public.dday_tag_assignment','UPDATE') THEN
         RAISE EXCEPTION 'Unexpected tag grants';
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_class WHERE oid='public.dday_tag_index_key'::regclass
+                   AND relowner='tring_migration'::regrole) OR
+       NOT has_table_privilege(current_user,'public.dday_tag_index_key','SELECT') OR
+       NOT has_table_privilege(current_user,'public.dday_tag_index_key','INSERT') OR
+       has_table_privilege(current_user,'public.dday_tag_index_key','UPDATE,DELETE,TRUNCATE') OR
+       has_any_column_privilege(current_user,'public.dday_tag_index_key','UPDATE') THEN
+        RAISE EXCEPTION 'Unexpected index key marker grants';
+    END IF;
     FOREACH forbidden IN ARRAY ARRAY[
         'CREATE TABLE public.forbidden (id integer)',
         'CREATE TEMP TABLE forbidden (id integer)',
@@ -68,6 +78,9 @@ BEGIN
         'TRUNCATE public.dday',
         'TRUNCATE public.dday_tag',
         'TRUNCATE public.dday_tag_assignment',
+        'UPDATE public.dday_tag_index_key SET key_marker=key_marker',
+        'DELETE FROM public.dday_tag_index_key',
+        'TRUNCATE public.dday_tag_index_key',
         'UPDATE public.dday_tag SET user_id=user_id',
         'UPDATE public.dday_tag_assignment SET tag_id=tag_id',
         'ALTER TABLE public.dday_tag DISABLE ROW LEVEL SECURITY',
@@ -100,6 +113,11 @@ BEGIN
     END LOOP;
 END $$;
 
+-- Before startup, this temporary marker is rolled back with the fixture. An
+-- already initialized stack keeps its own marker, never compares or prints it.
+INSERT INTO public.dday_tag_index_key (singleton,key_marker)
+VALUES (TRUE,decode(repeat('00',32),'hex')) ON CONFLICT (singleton) DO NOTHING;
+
 INSERT INTO public.app_user (id, email, nickname, created_at)
 VALUES ('00000000-0000-0000-0000-000000000001', NULL, NULL, now()),
        ('00000000-0000-0000-0000-000000000099', NULL, NULL, now());
@@ -128,8 +146,8 @@ DO $$ BEGIN
         RAISE EXCEPTION 'Runtime CRUD failed';
     END IF;
 END $$;
-INSERT INTO public.dday_tag (id,user_id,name_ciphertext,color)
-VALUES ('00000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000001','synthetic ciphertext','#AABBCC');
+INSERT INTO public.dday_tag (id,user_id,name_ciphertext,name_hash,color)
+VALUES ('00000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000001','synthetic ciphertext',decode(repeat('11',32),'hex'),'#AABBCC');
 INSERT INTO public.dday_tag_assignment (user_id,dday_id,tag_id)
 VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000008');
 UPDATE public.dday_tag SET color='#000000' WHERE id='00000000-0000-0000-0000-000000000008';
@@ -181,8 +199,8 @@ END $$;
 -- The DELETE policy permits only the authenticated parent row, including an omitted WHERE.
 INSERT INTO public.dday (id,user_id,name,name_format,target_date,created_at,updated_at)
 VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','cascade fixture',0,current_date,now(),now());
-INSERT INTO public.dday_tag (id,user_id,name_ciphertext,color)
-VALUES ('00000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000001','synthetic ciphertext','#AABBCC');
+INSERT INTO public.dday_tag (id,user_id,name_ciphertext,name_hash,color)
+VALUES ('00000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000001','synthetic ciphertext',decode(repeat('11',32),'hex'),'#AABBCC');
 INSERT INTO public.dday_tag_assignment (user_id,dday_id,tag_id)
 VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000008');
 DO $$
