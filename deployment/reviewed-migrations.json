@@ -1,0 +1,116 @@
+{
+  "format": 1,
+  "migrations": [
+    {
+      "version": 15,
+      "sql": {
+        "path": "src/main/resources/db/migration/V15__dday_recurrence.sql",
+        "sha256": "8e356ee1e2b2c4cc075e14ad1045801df3a3b150b017bb3ce39d10d49b10e041"
+      },
+      "minimum_compatible": {
+        "revision": "7db529c144cff9952863da58444dc46eb6753b08",
+        "schema_version": 14
+      },
+      "companions": [],
+      "required_env": [],
+      "reason": "Add recurring D-Day rules using nullable columns and bounded constraints.",
+      "compatibility_evidence": "The existing V14 writer omits these columns and the rule constraint accepts all-null values; V15 is additive. The reviewed change #22 includes recurrence endpoint, schedule, migration and formal-model coverage. Rehearse both app images before traffic switch."
+    },
+    {
+      "version": 16,
+      "sql": {
+        "path": "src/main/resources/db/migration/V16__dday_visibility.sql",
+        "sha256": "07e65f137ed18fc0cfcc2d1890d47b69d1b195d08c7a235d9d457512647c8811"
+      },
+      "minimum_compatible": {
+        "revision": "7db529c144cff9952863da58444dc46eb6753b08",
+        "schema_version": 14
+      },
+      "companions": [],
+      "required_env": [],
+      "reason": "Add schedule visibility without rewriting the existing rows or owner policies.",
+      "compatibility_evidence": "The non-null hidden column defaults to false, so V14 writers remain legal and existing rows remain visible. The reviewed change #23 includes migration, visibility, pagination and concurrent update tests. Rehearse both images before traffic switch; old-slot rollback does not preserve new visibility semantics."
+    },
+    {
+      "version": 17,
+      "sql": {
+        "path": "src/main/resources/db/migration/V17__dday_tags.sql",
+        "sha256": "7102600c6d6c2850202f3546960732683a8d06afffd1b19659124bfc0a891a75"
+      },
+      "minimum_compatible": {
+        "revision": "7db529c144cff9952863da58444dc46eb6753b08",
+        "schema_version": 14
+      },
+      "companions": [
+        {
+          "path": "compose.yml",
+          "before": {
+            "sha256": "244a3a59e3ad111e09b9cdd7eefd9e5595da662df1b424e38161956c58ae6395",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "6dc738310836ec459f50ca902087132671ccb9e3b1c49e3499f91208ca614612",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "scripts/provision-db-roles.sql",
+          "before": {
+            "sha256": "854e1b5fc6c5071687883673d847d733d40beae1529614aa1f8a37f57101ef1d",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "b6d5152621f6e41d62c4f0948897c069a916151cc6ed6b2da4e8097fe0b190a6",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "src/main/kotlin/club/getagrip/tring/database/DatabaseMigration.kt",
+          "before": {
+            "sha256": "a7945682375b92731aca21da98d23b76e58b0ae1a3459d388ee4853068f3e79a",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "0fedbdfadd6e03c864bf6f22f9964a67b27a1a69277603913c0c804c3a7dc16a",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "src/main/kotlin/club/getagrip/tring/database/DatabaseRuntimeConfig.kt",
+          "before": {
+            "sha256": "11cb72ccda3694eeb3babf8c6f8eaa11c294005149f73160e93f2fc9c93420d5",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "664752f7c09b4ae6864e8145dd60d5504ee58317a04d15d647639f1a57ec8254",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "src/main/kotlin/club/getagrip/tring/database/TagNameIndexKeyCheck.kt",
+          "before": null,
+          "after": {
+            "sha256": "2bbe2ca18d87662fac49bc56624ded90bd27d896c0c7fce14b2d4909f94c1abc",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "src/main/resources/application.properties",
+          "before": {
+            "sha256": "69292238e2440a8c6f8ce035d9c1b799b06a8ec57b73e24207396b4ee3a29c28",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "24d5e99733151ee8affbb1b7792b0ec45801a992c189a1fbc5ebf3da13526419",
+            "mode": "100644"
+          }
+        }
+      ],
+      "required_env": [
+        "TRING_TAG_NAME_INDEX_KEY"
+      ],
+      "reason": "Add encrypted tag and assignment tables, owner-scoped policies and an independent stable HMAC blind index.",
+      "compatibility_evidence": "V17 adds tables and an owner composite key without changing existing D-Day/auth columns or policies. Exact protected companion changes add narrowly scoped grants, role transfer and required runtime key validation only. The reviewed change #24 includes endpoint, concurrency, cryptography and restricted-role tests. Both slots must share the configured HMAC key before switching; old-slot rollback cannot expose the new tag API."
+    }
+  ]
+}

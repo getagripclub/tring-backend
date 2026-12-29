@@ -97,6 +97,7 @@ route_attempted=0
 candidate_started=0
 committed=0
 migration_started=0
+compatible_migration=0
 drained() {
     local processes
     for ((i=0; i<45; i++)); do
@@ -165,7 +166,7 @@ cleanup() {
         fi
     fi
     if ((status != 0 && migration_started)); then
-        printf 'Reviewed migration may have changed DB; inspect it and retain pending marker. No DB restore performed.\n' >&2
+        printf 'Migration may have changed DB; inspect it and retain pending marker. No DB restore performed.\n' >&2
     fi
     rm -rf -- "$scratch"
     exit "$status"
@@ -198,10 +199,33 @@ if [[ "$mode" == reviewed ]]; then
     python3 /usr/local/libexec/tring-validate-reviewed-rls-plan "$approval_dir" "$current" "$requested" "$standby" "$scratch/repo" ||
         die 'Exact reviewed RLS authorization refused.'
 else
-    git -C "$scratch/repo" diff --quiet "$current" "$requested" -- \
-        src/main/resources src/main/kotlin/club/getagrip/dday/time src/main/kotlin/club/getagrip/tring/time src/main/kotlin/club/getagrip/tring/database \
-        compose.yml compose.pg-cron.yml Dockerfile.postgres-cron scripts/provision-db-roles.sql scripts/provision-db-roles.sh scripts/provision-refresh-token-cron.sql ||
-        die 'Schema/runtime changes require an explicitly reviewed compatible migration plan.'
+    # The installed validator reads commit blobs and manifest data; never execute a
+    # script from the target repository under the host or migration account.
+    validator=/usr/local/libexec/tring-validate-compatible-migrations
+    helper=/usr/local/libexec/tring-compatible-migration
+    trusted_file() {
+        local path=$1 permissions
+        [[ -f "$path" && ! -L "$path" && "$(stat -c %u "$path")" == 0 ]] || return 1
+        permissions=$(stat -c %a "$path")
+        (( (8#$permissions & 022) == 0 ))
+    }
+    trusted_file "$validator" || die 'Installed migration policy is not trusted.'
+    tooling_args=()
+    if [[ -n "${TRING_DEPLOY_SQL_MIGRATOR_REVISION:-}" ]]; then
+        [[ "$TRING_DEPLOY_SQL_MIGRATOR_REVISION" =~ ^[a-f0-9]{40}$ ]] || die 'Invalid installed tooling revision.'
+        tooling_args=(--tooling-revision "$TRING_DEPLOY_SQL_MIGRATOR_REVISION")
+    fi
+    plan=$(python3 "$validator" "$scratch/repo" "$current" "$requested" "${tooling_args[@]}") ||
+        die 'Compatible migration policy could not be verified.'
+    if [[ "$plan" == automatic ]]; then
+        :
+    elif [[ "$plan" =~ ^migration-automatic\ ([1-9][0-9]*)\ ([1-9][0-9]*)$ ]]; then
+        migration_from=${BASH_REMATCH[1]} migration_to=${BASH_REMATCH[2]}
+        trusted_file "$helper" || die 'Installed compatible migration helper is not trusted.'
+        compatible_migration=1
+    else
+        die 'Schema/runtime changes require separate operator approval.'
+    fi
 fi
 mkdir "$scratch/src"
 git -C "$scratch/repo" archive "$requested" | tar -xf - -C "$scratch/src"
@@ -240,6 +264,17 @@ if [[ "$mode" == reviewed ]]; then
     /usr/local/libexec/tring-reviewed-rls-migration "$active" "$current" "$requested" "$standby" "$db_id" "$new_image" "$scratch/repo" ||
         die 'Reviewed migration failed; inspect before retry.'
     db_unchanged && route_ok "$active" || die 'Previous compatible slot unhealthy after migration.'
+elif ((compatible_migration)); then
+    # Only the installed helper may use migration credentials, and only with the
+    # separately pinned SQL-only migrator. It must create pending before DB mutation.
+    migration_started=1
+    if ! "$helper" "$active" "$current" "$requested" "$db_id" "$new_image" "$scratch/repo" "$migration_from" "$migration_to"; then
+        [[ -e .app-deploy-pending ]] || migration_started=0
+        die 'Compatible migration/preflight failed; inspect before retry.'
+    fi
+    [[ -f .app-deploy-pending && "$(cat .app-deploy-pending)" == "$active $current $requested" ]] ||
+        die 'Compatible migration pending marker not verified.'
+    db_unchanged && route_ok "$active" || die 'Previous compatible slot unhealthy after migration.'
 else
     printf '%s %s %s\n' "$active" "$current" "$requested" > .app-deploy-pending
 fi
@@ -277,6 +312,9 @@ committed=1
 rm -f -- .app-deploy-pending
 if [[ "$mode" == reviewed ]]; then
     printf 'Reviewed RLS migration release %s: %s -> %s, DB container unchanged.\n' "$requested" "$active" "$next"
+elif ((compatible_migration)); then
+    printf 'Compatible SQL migration V%s -> V%s; release %s: %s -> %s, DB container unchanged.\n' \
+        "$migration_from" "$migration_to" "$requested" "$active" "$next"
 else
     printf 'Blue-green release %s: %s -> %s, DB unchanged.\n' "$requested" "$active" "$next"
 fi

@@ -51,6 +51,8 @@ jobs:
             printf '## Verified, operator migration required\nProtected schema/runtime changes detected. Automatic SSH deploy is skipped; this run has **not deployed** this revision. Use the separately approved migration procedure only.\n' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$mode" == verification-only ]]; then
             printf '## Verified, no application deployment needed\nOnly explicitly listed CI/policy/documentation files changed. Automatic SSH deploy is skipped; this run has **not deployed** this revision.\n' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$mode" == migration-automatic ]]; then
+            printf '## Eligible for reviewed compatible migration\nExact reviewed migration metadata matched this push. The host must independently verify the cumulative revision, installed tooling, database version, backup and compatibility before migration. This classification is **not deployment success**.\n' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$mode" == automatic ]]; then
             printf '## Eligible for automatic deployment\nNo protected changes in this main push. The host still enforces its cumulative guard before deploying.\n' >> "$GITHUB_STEP_SUMMARY"
           else
@@ -58,7 +60,7 @@ jobs:
           fi
 
   deploy:
-    if: github.ref == 'refs/heads/main' && needs.classify.outputs.mode == 'automatic'
+    if: github.ref == 'refs/heads/main' && (needs.classify.outputs.mode == 'automatic' || needs.classify.outputs.mode == 'migration-automatic')
     needs: [verify, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 30

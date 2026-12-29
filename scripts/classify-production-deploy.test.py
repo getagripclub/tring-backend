@@ -41,12 +41,9 @@ class ClassifyTest(unittest.TestCase):
         target=self.commit({
             ".github/pull_request_template.md":"policy",
             ".github/workflows/pr-policy.yml":"policy workflow",
-            ".github/workflows/deploy.yml":"classifier workflow",
             "docs/contributing.md":"docs",
             "scripts/github-workflow.mjs":"policy",
             "scripts/github-workflow.test.mjs":"policy test",
-            "scripts/classify-production-deploy.sh":"classifier",
-            "scripts/classify-production-deploy.test.py":"classifier test",
         })
         result=self.run_classifier(self.base,target)
         self.assertEqual(result.returncode,0,result.stderr)
@@ -83,8 +80,8 @@ class ClassifyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             git=Path(directory)/"git"
             git.write_text("""#!/bin/sh
+if [ "$1" = ls-tree ] && [ "$FAIL_DIFF" = protected ]; then exit 2; fi
 if [ "$1" = diff ]; then
-    if [ "$FAIL_DIFF" = protected ]; then exit 2; fi
     case "$*" in
         *'(top,exclude,literal)'*) exit 2 ;;
     esac
@@ -98,7 +95,28 @@ exec "$REAL_GIT" "$@"
                 result=self.run_classifier(self.base,target,env=env)
                 self.assertNotEqual(result.returncode,0)
                 self.assertEqual(result.stdout,"")
-                self.assertIn("git diff failed",result.stderr)
+                self.assertIn("classification",result.stderr)
+
+    def test_tooling_changes_need_operator_installation(self):
+        target=self.commit({"scripts/classify-production-deploy.sh":"new classifier"})
+        result=self.run_classifier(self.base,target)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),"operator-required")
+
+    def test_exact_reviewed_migration_with_manifest(self):
+        import hashlib,json
+        old=self.commit({"src/main/resources/db/migration/V14__fixture.sql":"SELECT 14;"})
+        migration="src/main/resources/db/migration/V15__fixture.sql"
+        sql="SELECT 15;"
+        manifest={"format":1,"migrations":[{
+            "version":15,"sql":{"path":migration,"sha256":hashlib.sha256(sql.encode()).hexdigest()},
+            "minimum_compatible":{"revision":old,"schema_version":14},"companions":[],
+            "required_env":[],"reason":"Fixture","compatibility_evidence":"Fixture"
+        }]}
+        target=self.commit({migration:sql,"deployment/reviewed-migrations.json":json.dumps(manifest)})
+        result=self.run_classifier(old,target)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),"migration-automatic")
 
     def test_protected_only_and_mixed(self):
         for files in ({"src/main/resources/db/migration/V13__fixture.sql":"SELECT 1"},
@@ -138,6 +156,7 @@ exec "$REAL_GIT" "$@"
         self.assertIn("needs: verify",classifier)
         self.assertIn("not deployed",classifier)
         self.assertIn("needs.classify.outputs.mode == 'automatic'",deploy)
+        self.assertIn("needs.classify.outputs.mode == 'migration-automatic'",deploy)
         self.assertIn("needs: [verify, classify]",deploy)
 
     def test_wrong_branch_or_divergent_history(self):

@@ -4,6 +4,7 @@ import club.getagrip.tring.auth.ApiDocsProperties
 import club.getagrip.tring.auth.AuthProperties
 import club.getagrip.tring.auth.OAuthProperties
 import club.getagrip.tring.database.DatabaseMigration
+import club.getagrip.tring.database.ReviewedSqlMigration
 import club.getagrip.tring.holiday.AdminProperties
 import club.getagrip.tring.holiday.HolidayProperties
 import club.getagrip.tring.time.TimeProperties
@@ -36,6 +37,9 @@ class TringApplication {
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--migrate-db"))) {
         DatabaseMigration.run()
+    } else if (args.firstOrNull() == "--migrate-reviewed-sql") {
+        require(args.size == 4) { "Reviewed SQL migration requires directory, source and target versions" }
+        ReviewedSqlMigration.run(args[1], args[2], args[3])
     } else {
         runApplication<TringApplication>(*args) {
             addInitializers(
