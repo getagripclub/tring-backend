@@ -63,17 +63,19 @@ class DdayService(
         page: Int,
         size: Int,
         sort: List<String>?,
+        visibility: String = "visible",
     ): DdayPageResponse {
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
+        val filter = parseDdayVisibility(visibility)
         val userId = authenticatedScope.bind()
         val offset = index.toLong() * pageSize.toLong()
         val today = LocalDate.now(calendar)
         val (total, content) =
             if (orders.any { it.field == DdaySortField.NAME }) {
                 // Sort the complete bounded owned set BEFORE pagination. Never sort ciphertext.
-                val candidates = ddays.listOwned(userId, emptyList(), NAME_SORT_MAX + 1, 0)
+                val candidates = ddays.listOwned(userId, emptyList(), NAME_SORT_MAX + 1, 0, filter)
                 if (candidates.size > NAME_SORT_MAX) {
                     throw DdayNameSortLimitException()
                 }
@@ -81,7 +83,7 @@ class DdayService(
                 val from = offset.coerceAtMost(sorted.size.toLong()).toInt()
                 candidates.size.toLong() to sorted.subList(from, minOf(from + pageSize, sorted.size))
             } else {
-                ddays.countOwned(userId) to ddays.listOwned(userId, orders, pageSize, offset).map { toResponse(it, today) }
+                ddays.countOwned(userId, filter) to ddays.listOwned(userId, orders, pageSize, offset, filter).map { toResponse(it, today) }
             }
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(
@@ -147,6 +149,24 @@ class DdayService(
             throw DdayNotFoundException()
         }
         return updated.toApiResponse(LocalDate.now(calendar), name)
+    }
+
+    @Transactional
+    fun hide(id: UUID) = setHidden(id, true)
+
+    @Transactional
+    fun show(id: UUID) = setHidden(id, false)
+
+    private fun setHidden(
+        id: UUID,
+        hidden: Boolean,
+    ) {
+        val userId = authenticatedScope.bind()
+        // Serialize with ordinary edits; retrying the same requested state must not change updatedAt.
+        val current = ddays.lockOwnedHidden(id, userId) ?: throw DdayNotFoundException()
+        if (current != hidden && !ddays.updateHidden(id, userId, hidden, currentTime())) {
+            throw DdayNotFoundException()
+        }
     }
 
     @Transactional

@@ -20,6 +20,7 @@ data class StoredDday(
     val createdAt: Instant,
     val updatedAt: Instant,
     val recurrence: DdayRecurrence? = null,
+    val hidden: Boolean = false,
 ) {
     override fun toString(): String = "StoredDday([redacted])"
 }
@@ -58,7 +59,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
@@ -71,9 +72,12 @@ class DdayRepository(
             .optional()
             .orElse(null)
 
-    internal fun countOwned(userId: UUID): Long =
+    internal fun countOwned(
+        userId: UUID,
+        visibility: DdayVisibility,
+    ): Long =
         jdbc
-            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId")
+            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId ${visibility.sqlFilter}")
             .param("userId", userId)
             .query(Long::class.java)
             .single()
@@ -83,16 +87,17 @@ class DdayRepository(
         sort: List<DdayOrder>,
         limit: Int,
         offset: Long,
+        visibility: DdayVisibility,
     ): List<StoredDday> {
         val orderBy = ddayOrderBy(sort)
         return jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
-                WHERE user_id = :userId
+                WHERE user_id = :userId ${visibility.sqlFilter}
                 ORDER BY $orderBy
                 LIMIT :limit OFFSET :offset
                 """.trimIndent(),
@@ -111,11 +116,12 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
                 WHERE user_id = :userId
+                  AND NOT hidden
                   AND ((repeat_frequency IS NULL AND target_date BETWEEN :from AND :to)
                     OR (repeat_frequency IS NOT NULL
                         AND (repeat_start IS NULL OR repeat_start <= :to)
@@ -160,6 +166,32 @@ class DdayRepository(
         return (if (recurrenceSpecified) statement.bindRecurrence(dday.recurrence) else statement).update() == 1
     }
 
+    fun lockOwnedHidden(
+        id: UUID,
+        userId: UUID,
+    ): Boolean? =
+        jdbc
+            .sql("SELECT hidden FROM dday WHERE id = :id AND user_id = :userId FOR UPDATE")
+            .param("id", id)
+            .param("userId", userId)
+            .query(Boolean::class.java)
+            .optional()
+            .orElse(null)
+
+    fun updateHidden(
+        id: UUID,
+        userId: UUID,
+        hidden: Boolean,
+        updatedAt: Instant,
+    ): Boolean =
+        jdbc
+            .sql("UPDATE dday SET hidden = :hidden, updated_at = :updatedAt WHERE id = :id AND user_id = :userId")
+            .param("id", id)
+            .param("userId", userId)
+            .param("hidden", hidden)
+            .param("updatedAt", instants.bind(updatedAt))
+            .update() == 1
+
     fun deleteOwned(
         id: UUID,
         userId: UUID,
@@ -181,7 +213,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday WHERE name_format = 0
@@ -240,5 +272,6 @@ class DdayRepository(
             createdAt = utcInstant("created_at"),
             updatedAt = utcInstant("updated_at"),
             recurrence = toRecurrence(),
+            hidden = getBoolean("hidden"),
         )
 }

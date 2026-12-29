@@ -60,7 +60,7 @@ internal class AuthHttp(
 
     fun patch(
         path: String,
-        json: String,
+        json: String? = null,
         token: String? = null,
     ): HttpResult = exchange(HttpMethod.PATCH, path, json, token)
 

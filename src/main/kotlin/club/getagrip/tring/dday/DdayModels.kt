@@ -54,6 +54,7 @@ data class DdayResponse(
     val updatedAt: Instant,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val recurrence: DdayRecurrence? = null,
+    val hidden: Boolean = false,
 ) {
     override fun toString(): String = "DdayResponse([redacted])"
 }
@@ -70,6 +71,7 @@ internal fun StoredDday.toApiResponse(
         createdAt = createdAt,
         updatedAt = updatedAt,
         recurrence = recurrence,
+        hidden = hidden,
     )
 
 data class DdayPageResponse(

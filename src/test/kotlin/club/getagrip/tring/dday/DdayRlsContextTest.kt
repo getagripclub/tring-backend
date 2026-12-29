@@ -153,6 +153,55 @@ class DdayRlsContextTest(
     }
 
     @Test
+    fun `visibility transitions under runtime RLS exclude an entire recurring series but retain owner access`() {
+        val owner = login()
+        val other = login()
+        val created =
+            http.post(
+                "/ddays",
+                """{"name":"Recurring","date":"2027-01-01","recurrence":{"frequency":"MONTHLY","dayOfMonth":1}}""",
+                owner.access,
+            )
+        assertThat(created.status).isEqualTo(201)
+        val item = mapper.readTree(created.body)
+        val id = item.path("id").asString()
+        assertThat(item.path("hidden").asBoolean()).isFalse()
+        assertThat(http.patch("/ddays/$id/hide", token = other.access).status).isEqualTo(404)
+        assertThat(http.patch("/ddays/$id/show", token = other.access).status).isEqualTo(404)
+        val hidden = http.patch("/ddays/$id/hide", token = owner.access)
+        assertThat(hidden.status).isEqualTo(204)
+        assertThat(hidden.body).isEmpty()
+        val detail = mapper.readTree(http.get("/ddays/$id", owner.access).body)
+        assertThat(detail.path("hidden").asBoolean()).isTrue()
+        assertThat(detail.path("recurrence")).isEqualTo(item.path("recurrence"))
+        assertThat(http.patch("/ddays/$id/hide", token = owner.access).status).isEqualTo(204)
+        assertThat(mapper.readTree(http.get("/ddays/$id", owner.access).body)).isEqualTo(detail)
+        assertThat(mapper.readTree(http.get("/ddays", owner.access).body).path("totalElements").asInt()).isZero()
+        assertThat(mapper.readTree(http.get("/ddays?visibility=hidden", owner.access).body).path("totalElements").asInt()).isEqualTo(1)
+        assertThat(mapper.readTree(http.get("/ddays?visibility=all", other.access).body).path("totalElements").asInt()).isZero()
+        val calendar = "/schedules?year=2026&month=12"
+        assertThat(mapper.readTree(http.get(calendar, owner.access).body).path("ddays").size()).isZero()
+        val edited = http.put("/ddays/$id", EVENT, owner.access)
+        assertThat(edited.status).isEqualTo(200)
+        assertThat(mapper.readTree(edited.body).path("hidden").asBoolean()).isTrue()
+        assertThat(http.get("/ddays/$id", other.access).status).isEqualTo(404)
+        assertThat(http.patch("/ddays/$id/show", token = owner.access).status).isEqualTo(204)
+        val shown = mapper.readTree(http.get("/ddays/$id", owner.access).body)
+        assertThat(shown.path("hidden").asBoolean()).isFalse()
+        assertThat(shown.path("recurrence")).isEqualTo(item.path("recurrence"))
+        assertThat(http.patch("/ddays/$id/show", token = owner.access).status).isEqualTo(204)
+        assertThat(mapper.readTree(http.get("/ddays/$id", owner.access).body)).isEqualTo(shown)
+        assertThat(mapper.readTree(http.get(calendar, owner.access).body).path("ddays").size()).isEqualTo(1)
+        assertThat(mapper.readTree(http.get(calendar, other.access).body).path("ddays").size()).isZero()
+        assertThat(http.patch("/ddays/$id/hide").status).isEqualTo(401)
+        assertThat(http.patch("/ddays/$id/show").status).isEqualTo(401)
+        assertThat(http.patch("/ddays/${UUID.randomUUID()}/hide", token = owner.access).status).isEqualTo(404)
+        assertThat(http.patch("/ddays/${UUID.randomUUID()}/show", token = owner.access).status).isEqualTo(404)
+        assertThat(http.patch("/ddays/$id/toggle", token = owner.access).status).isEqualTo(404)
+        assertThat(setting()).isEmpty()
+    }
+
+    @Test
     fun `same pooled connection cannot keep user scope after commit or rollback`() {
         val a = login()
         val b = login()

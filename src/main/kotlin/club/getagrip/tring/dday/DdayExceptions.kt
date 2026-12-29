@@ -81,3 +81,10 @@ internal class InvalidDdayRecurrenceException :
         "recurrence is invalid",
         "INVALID_DDAY_RECURRENCE",
     )
+
+internal class InvalidDdayVisibilityException :
+    ApiException(
+        HttpStatus.BAD_REQUEST,
+        "visibility must be visible, hidden, or all",
+        "INVALID_DDAY_VISIBILITY",
+    )

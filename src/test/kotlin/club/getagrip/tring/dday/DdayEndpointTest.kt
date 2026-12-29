@@ -15,6 +15,9 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DdayEndpointTest(
@@ -32,6 +35,43 @@ class DdayEndpointTest(
         jdbc.sql("DELETE FROM refresh_token").update()
         jdbc.sql("DELETE FROM social_account").update()
         jdbc.sql("DELETE FROM app_user").update()
+    }
+
+    @Test
+    fun `visibility and ordinary edits never overwrite each others fields`() {
+        val user = signIn()
+        val created = http.post("/ddays", body("Original", "2027-01-01"), user.access)
+        assertThat(created.status).isEqualTo(201)
+        val id = mapper.readTree(created.body).path("id").asString()
+        val gate = CountDownLatch(1)
+        val hide =
+            CompletableFuture.supplyAsync {
+                gate.await(10, TimeUnit.SECONDS)
+                http.patch("/ddays/$id/hide", token = user.access)
+            }
+        val edit =
+            CompletableFuture.supplyAsync {
+                gate.await(10, TimeUnit.SECONDS)
+                http.patch(
+                    "/ddays/$id",
+                    """{"name":"Changed","date":"2027-01-02","recurrence":{"frequency":"MONTHLY","dayOfMonth":2}}""",
+                    user.access,
+                )
+            }
+        gate.countDown()
+        assertThat(hide.get(10, TimeUnit.SECONDS).status).isEqualTo(204)
+        assertThat(edit.get(10, TimeUnit.SECONDS).status).isEqualTo(200)
+        val detail = mapper.readTree(http.get("/ddays/$id", user.access).body)
+        assertThat(detail.path("hidden").asBoolean()).isTrue()
+        assertThat(detail.path("name").asString()).isEqualTo("Changed")
+        assertThat(detail.path("date").asString()).isEqualTo("2027-01-02")
+        assertThat(detail.path("recurrence").path("dayOfMonth").asInt()).isEqualTo(2)
+
+        assertThat(http.patch("/ddays/$id/show", token = user.access).status).isEqualTo(204)
+        val shown = mapper.readTree(http.get("/ddays/$id", user.access).body)
+        assertThat(shown.path("hidden").asBoolean()).isFalse()
+        assertThat(shown.path("recurrence")).isEqualTo(detail.path("recurrence"))
+        assertThat(shown.path("name")).isEqualTo(detail.path("name"))
     }
 
     @Test

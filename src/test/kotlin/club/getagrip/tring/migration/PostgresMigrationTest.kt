@@ -130,6 +130,39 @@ class PostgresMigrationTest {
         }
     }
 
+    @Test
+    fun `V16 makes existing V15 schedules visible without changing recurrence or timestamp`() {
+        val schema = TestPostgres.schema()
+        flyway(schema, "15").migrate()
+        DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+            connection.schema = schema
+            connection.createStatement().use { statement ->
+                statement.executeUpdate(
+                    """
+                    INSERT INTO app_user (id, email, nickname, created_at)
+                    VALUES ('00000000-0000-0000-0000-000000000001', null, null, TIMESTAMPTZ '2026-01-01 00:00:00+00')
+                    """.trimIndent(),
+                )
+                statement.executeUpdate(
+                    """
+                    INSERT INTO dday (id, user_id, name, target_date, created_at, updated_at, repeat_frequency, repeat_day)
+                    VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',
+                    'Migration fixture', DATE '2028-02-01', TIMESTAMPTZ '2026-01-01 00:00:00+00',
+                    TIMESTAMPTZ '2026-01-02 00:00:00+00', 'MONTHLY', 1)
+                    """.trimIndent(),
+                )
+            }
+        }
+        val before = history(schema)
+        flyway(schema).apply {
+            migrate()
+            validate()
+        }
+        assertThat(history(schema).take(before.size)).isEqualTo(before)
+        assertThat(query(schema, "SELECT concat_ws('|', hidden, repeat_frequency, repeat_day, updated_at AT TIME ZONE 'UTC') FROM dday"))
+            .containsExactly("f|MONTHLY|1|2026-01-02 00:00:00")
+    }
+
     private fun history(schema: String): List<String> =
         query(
             schema,

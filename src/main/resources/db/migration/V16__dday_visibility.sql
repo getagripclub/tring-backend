@@ -1,0 +1,3 @@
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE dday ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT FALSE;
