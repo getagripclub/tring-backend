@@ -5,7 +5,7 @@
 ## 1. 읽기 전용 현재 상태 및 승인 요구사항
 
 - 1단계 #76은 CI 및 자동 배포 성공, Green→Blue, DB unchanged를 확인했다. 운영 public RLS relation 0, policy 0, tring_app의 app_user 직접 DELETE=false. 실제 운영 계정으로 탈퇴를 실행하지 않았다.
-- 기존 OCI 백업 메타데이터만 확인했다. /opt/dday/backups 및 /opt/dday/backup-keys는 분리된 0700 디렉터리, Ubuntu 소유이며 현재 OCI root ext4에 있다. SHA256SUMS가 있는 세트 7개, 최신 확인 세트는 2026-12-28 22:17 KST V12 배포 백업이다. Tring 명칭 정기 systemd/cron 예약은 발견하지 못했다. 전송/복제/NAS 상태, 보존 기간, RPO/RTO 및 실제 운영 덤프 복원 증거는 확인하지 못했다.
+- 기존 OCI 백업 메타데이터만 확인했다. 백업과 키는 분리된 제한 권한 디렉터리에 있으나 현재 같은 OCI 호스트의 파일시스템이다. 암호화된 마이그레이션 백업의 체크섬 목록은 확인했다. Tring 정기 백업 예약의 동작은 확인하지 못했다. 전송/복제/NAS 상태, 보존 기간, RPO/RTO 및 실제 운영 덤프 복원 증거는 확인하지 못했다.
 - 기존 별도 저장소 설계에 비추어 NAS 또는 별도 장애 도메인 복원본 확인이 권장된다. 동일 호스트에만 백업·키가 있으면 호스트/디스크 손실에 취약하다. 별도 보관 검증 없이 진행하려면 명시적 위험 수용과 허용 가능한 RPO/RTO를 사용자/운영자가 결정해야 한다. 이 의사결정과 fresh 백업 실제 복원 검증 없이 RLS를 켜지 않는다.
 - 승인할 검토 SHA(최신 main CI 성공), 현재 운영 정확한 phase1 SHA, V13/V14 해시, 전체 diff 경로, 역할/백업 상태를 확인한다. SSH gate는 변경하지 않고 일반 --apply는 schema/runtime diff를 계속 거부한다.
 
