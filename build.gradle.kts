@@ -32,7 +32,7 @@ dependencies {
     implementation(libs.scalar.webmvc)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)
-    runtimeOnly(libs.postgresql)
+    implementation(libs.postgresql)
     runtimeOnly(libs.flyway.database.postgresql)
     testRuntimeOnly(libs.h2)
     testImplementation(libs.spring.boot.starter.test)

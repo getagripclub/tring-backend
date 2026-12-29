@@ -1,10 +1,14 @@
 package club.getagrip.tring.dday
 
 import club.getagrip.tring.auth.AuthService
+import club.getagrip.tring.auth.AuthenticationRequiredException
 import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
 import club.getagrip.tring.time.StorageClock
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -37,7 +41,17 @@ class DdayService(
                 createdAt = now,
                 updatedAt = now,
             )
-        ddays.insert(dday)
+        try {
+            ddays.insert(dday)
+        } catch (ex: DataIntegrityViolationException) {
+            // Withdrawal may commit after bearer authentication. Check the specific owner FK
+            // rather than re-reading the profile, or misclassifying another integrity failure.
+            val cause = ex.mostSpecificCause as? PSQLException
+            if (cause?.sqlState == PSQLState.FOREIGN_KEY_VIOLATION.state && cause.serverErrorMessage?.constraint == "fk_dday_user") {
+                throw AuthenticationRequiredException()
+            }
+            throw ex
+        }
         return dday.toApiResponse(LocalDate.now(calendar), name)
     }
 

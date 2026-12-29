@@ -2,6 +2,8 @@ package club.getagrip.tring.auth
 
 import club.getagrip.tring.alert.DiscordErrorAlerts
 import club.getagrip.tring.alert.ErrorAlertKind
+import club.getagrip.tring.dday.DdayService
+import club.getagrip.tring.dday.DdayWriteRequest
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -25,6 +27,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CyclicBarrier
@@ -41,6 +44,7 @@ class AuthEndpointTest(
     @Autowired private val dataSource: DataSource,
     @Autowired private val accessTokens: AccessTokens,
     @Autowired private val authService: AuthService,
+    @Autowired private val ddayService: DdayService,
 ) {
     @field:LocalServerPort
     var port: Int = 0
@@ -171,6 +175,52 @@ class AuthEndpointTest(
             verifyNoInteractions(users)
         } finally {
             SecurityContextHolder.clearContext()
+        }
+    }
+
+    @Test
+    fun `a D-Day create racing a completed withdrawal is rejected without a profile lookup`() {
+        val owner = session()
+        val authenticated = checkNotNull(authService.authenticateIdentity(owner.access))
+        jdbc.sql("DELETE FROM app_user WHERE id = :id").param("id", authenticated.userId).update()
+        clearInvocations(users)
+        // Reproduce the interleaving after an access token has passed the authentication filter.
+        val context = SecurityContextHolder.createEmptyContext()
+        context.authentication =
+            UsernamePasswordAuthenticationToken
+                .authenticated(
+                    authenticated.userId,
+                    null,
+                    listOf(SimpleGrantedAuthority("ROLE_USER")),
+                ).also { it.details = authenticated.sessionId }
+        SecurityContextHolder.setContext(context)
+        try {
+            assertThatThrownBy {
+                ddayService.create(DdayWriteRequest(name = "Trip", date = LocalDate.parse("2026-05-05")))
+            }.isInstanceOf(AuthenticationRequiredException::class.java)
+            assertThat(count("dday")).isZero()
+            verifyNoInteractions(users)
+        } finally {
+            SecurityContextHolder.clearContext()
+        }
+    }
+
+    @Test
+    fun `an unrelated D-Day foreign key failure remains a sanitized server error`() {
+        val owner = session()
+        jdbc.sql("CREATE TABLE fixture_other_owner (id UUID PRIMARY KEY)").update()
+        jdbc.sql("ALTER TABLE dday ADD CONSTRAINT fixture_other_fk FOREIGN KEY (user_id) REFERENCES fixture_other_owner(id)").update()
+        try {
+            clearInvocations(users)
+            val result = http.post("/ddays", """{"name":"Trip","date":"2026-05-05"}""", owner.access)
+            assertThat(result.status).isEqualTo(500)
+            assertThat(mapper.readTree(result.body).path("code").asString()).isEqualTo("INTERNAL_SERVER_ERROR")
+            assertThat(result.body).doesNotContain("fixture_other_fk")
+            assertThat(count("dday")).isZero()
+            verifyNoInteractions(users)
+        } finally {
+            jdbc.sql("ALTER TABLE dday DROP CONSTRAINT fixture_other_fk").update()
+            jdbc.sql("DROP TABLE fixture_other_owner").update()
         }
     }
 
