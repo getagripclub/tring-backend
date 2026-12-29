@@ -11,26 +11,46 @@ import tools.jackson.databind.json.JsonMapper
 
 class OAuthProfileClient(
     private val restClient: RestClient,
+    private val kakaoAppId: String = "",
 ) {
     private val mapper = JsonMapper.builder().build()
 
     fun fetch(
         provider: OAuthProvider,
         accessToken: String,
-    ): OAuthIdentity {
-        val url =
-            when (provider) {
-                OAuthProvider.KAKAO -> KAKAO_USER_URL
-                OAuthProvider.NAVER -> NAVER_USER_URL
-                OAuthProvider.GOOGLE, OAuthProvider.APPLE -> throw OAuthTokenRejectedException()
-            }
-        val body = get(url, accessToken)
-        return when (provider) {
-            OAuthProvider.KAKAO -> parseKakao(read(body))
-            OAuthProvider.NAVER -> parseNaver(read(body))
+    ): OAuthIdentity =
+        when (provider) {
+            OAuthProvider.KAKAO -> fetchKakao(accessToken)
+            OAuthProvider.NAVER -> parseNaver(read(get(NAVER_USER_URL, accessToken)))
             OAuthProvider.GOOGLE, OAuthProvider.APPLE -> throw OAuthTokenRejectedException()
         }
+
+    private fun fetchKakao(accessToken: String): OAuthIdentity {
+        val expectedApp =
+            kakaoAppId.trim().toLongOrNull()?.takeIf { it > 0 }
+                ?: throw OAuthProviderUnavailableException("Kakao application ID is not configured")
+        val info = read(get(KAKAO_TOKEN_INFO_URL, accessToken))
+        val actualApp =
+            info.path("app_id").integer()
+                ?: throw OAuthProviderUnavailableException("Kakao token information was invalid")
+        if (actualApp != expectedApp) throw OAuthTokenRejectedException()
+        val member =
+            info
+                .path("id")
+                .integer()
+                ?.takeIf { it > 0 }
+                ?.toString()
+                ?: throw OAuthProviderUnavailableException("Kakao token information was invalid")
+        val expiresIn =
+            info.path("expires_in").integer()
+                ?: throw OAuthProviderUnavailableException("Kakao token information was invalid")
+        if (expiresIn <= 0) throw OAuthTokenRejectedException()
+        val identity = parseKakao(read(get(KAKAO_USER_URL, accessToken)))
+        if (identity.providerUserId != member) throw OAuthTokenRejectedException()
+        return identity
     }
+
+    private fun JsonNode.integer(): Long? = if (isNumber && !isFloatingPointNumber) asString().toLongOrNull() else null
 
     private fun get(
         url: String,
@@ -46,6 +66,12 @@ class OAuthProfileClient(
                 .body(String::class.java)
                 ?: throw OAuthProviderUnavailableException("Provider response was empty")
         } catch (ex: RestClientResponseException) {
+            // Kakao documents internal errors as HTTP 400 with its code -1.
+            if (url.startsWith("https://kapi.kakao.com/") && ex.statusCode.value() == 400 &&
+                runCatching { mapper.readTree(ex.responseBodyAsString).path("code").integer() }.getOrNull() == -1L
+            ) {
+                throw OAuthProviderUnavailableException("Kakao request temporarily unavailable")
+            }
             if (ex.statusCode.value() == 400 || ex.statusCode.value() == 401 || ex.statusCode.value() == 403) {
                 throw OAuthTokenRejectedException()
             }
@@ -123,6 +149,7 @@ class OAuthProfileClient(
     }
 
     private companion object {
+        const val KAKAO_TOKEN_INFO_URL = "https://kapi.kakao.com/v1/user/access_token_info"
         const val KAKAO_USER_URL = "https://kapi.kakao.com/v2/user/me"
         const val NAVER_USER_URL = "https://openapi.naver.com/v1/nid/me"
     }

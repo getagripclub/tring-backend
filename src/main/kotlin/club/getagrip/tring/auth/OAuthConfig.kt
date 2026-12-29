@@ -19,12 +19,20 @@ class OAuthConfig {
         havingValue = "remote",
         matchIfMissing = true,
     )
-    fun oauthIdentityVerifier(clock: StorageClock): OAuthIdentityVerifier {
+    fun oauthIdentityVerifier(
+        clock: StorageClock,
+        properties: OAuthProperties,
+        environment: Environment,
+    ): OAuthIdentityVerifier {
         val http = oauthRestClient()
         val utc = clock.asClock()
         return RemoteOAuthIdentityVerifier(
             idTokens = IdTokenVerifier(HttpJwksKeySource(http, utc), utc),
-            profiles = OAuthProfileClient(http),
+            profiles =
+                OAuthProfileClient(
+                    http,
+                    oauthSetting(environment, "kakao-app-id", properties.kakaoAppId, "OAUTH_KAKAO_APP_ID"),
+                ),
         )
     }
 
@@ -52,14 +60,7 @@ class OAuthConfig {
     ): ProviderAccountRevocation = ProviderAccountRevocation(apple, kakao)
 
     @Bean
-    fun kakaoAccountRevocation(
-        properties: OAuthProperties,
-        environment: Environment,
-    ): KakaoAccountRevocation =
-        KakaoAccountRevocation(
-            oauthRestClient(),
-            oauthSetting(environment, "kakao-revocation-app-id", properties.kakaoRevocationAppId, "OAUTH_KAKAO_REVOCATION_APP_ID"),
-        )
+    fun kakaoAccountRevocation(): KakaoAccountRevocation = KakaoAccountRevocation(oauthRestClient())
 
     private fun oauthRestClient(): RestClient {
         val httpClient =

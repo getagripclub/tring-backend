@@ -46,7 +46,6 @@ class ProviderAccountRevocation(
 
 class KakaoAccountRevocation(
     private val http: RestClient,
-    private val appId: String,
 ) {
     private val mapper = JsonMapper.builder().build()
 
@@ -54,27 +53,8 @@ class KakaoAccountRevocation(
         subject: String,
         token: String,
     ): PreparedOAuthRevocation {
-        val expectedApp = appId.trim().toLongOrNull()?.takeIf { it > 0 } ?: return manualRevocation()
-        val info =
-            try {
-                val body =
-                    http
-                        .get()
-                        .uri("https://kapi.kakao.com/v1/user/access_token_info")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer $token")
-                        .retrieve()
-                        .body(String::class.java) ?: return manualRevocation()
-                mapper.readTree(body)
-            } catch (_: RestClientException) {
-                return manualRevocation()
-            } catch (_: JacksonException) {
-                return manualRevocation()
-            }
-        val actualApp = info.path("app_id").positiveLong() ?: return manualRevocation()
-        if (actualApp != expectedApp) throw InvalidOAuthTokenException()
-        val actualSubject = info.path("id").positiveLong()?.toString() ?: return manualRevocation()
-        if (actualSubject != subject) throw InvalidOAuthTokenException()
-        if (info.path("expires_in").positiveLong() == null) return manualRevocation()
+        // The same request token already passed app, subject and expiry checks
+        // in OAuthProfileClient; do not issue a second token-info request.
         return PreparedOAuthRevocation {
             try {
                 val response =

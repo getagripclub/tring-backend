@@ -11,7 +11,7 @@ class OAuthProperties {
     var appleRevocationTeamId: String = ""
     var appleRevocationKeyId: String = ""
     var appleRevocationPrivateKeyBase64: String = ""
-    var kakaoRevocationAppId: String = ""
+    var kakaoAppId: String = ""
     var kakaoClientIds: String = ""
     var naverClientIds: String = ""
 

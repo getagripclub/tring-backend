@@ -31,7 +31,7 @@ class AuthController(
             "provider is google, naver, kakao, or apple. " +
                 "Google and Apple: token is an id_token. The signature is checked against the provider JWKS, " +
                 "and iss, aud (a configured client id), and exp are checked. " +
-                "Kakao: token is an access_token for https://kapi.kakao.com/v2/user/me. " +
+                "Kakao: token is an access_token verified against the configured app ID, member ID, expiry, and user profile. " +
                 "Naver: token is an access_token for https://openapi.naver.com/v1/nid/me. " +
                 "The user is found or created by the provider and provider user id. " +
                 "Apple may send nonce and name. name is stored as the nickname only on the first login. " +

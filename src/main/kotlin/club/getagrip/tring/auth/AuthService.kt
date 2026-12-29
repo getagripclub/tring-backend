@@ -121,7 +121,8 @@ class AuthService(
             if (!loginSessions.isActive(userId, sessionId, clock.instant())) {
                 throw AuthenticationRequiredException()
             }
-            if (socialAccounts.find(provider, subject)?.id != account.id) {
+            val currentAccount = socialAccounts.find(provider, subject)
+            if (currentAccount == null || currentAccount.id != account.id || currentAccount.userId != userId) {
                 throw InvalidOAuthTokenException()
             }
             transactionScope.bind(userId)
