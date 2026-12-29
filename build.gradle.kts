@@ -1,3 +1,14 @@
+buildscript {
+    // CVE-2025-48924: remove when the Spring Boot plugin no longer resolves vulnerable Commons Lang.
+    dependencies {
+        constraints {
+            add("classpath", "org.apache.commons:commons-lang3:3.18.0") {
+                because("CVE-2025-48924 is fixed in Commons Lang 3.18.0 or later")
+            }
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.spring)
