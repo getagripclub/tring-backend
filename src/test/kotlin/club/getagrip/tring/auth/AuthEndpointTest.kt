@@ -59,6 +59,9 @@ class AuthEndpointTest(
     @MockitoBean
     lateinit var appleRevocation: AppleAccountRevocation
 
+    @MockitoBean
+    lateinit var kakaoRevocation: KakaoAccountRevocation
+
     private val http: AuthHttp by lazy { AuthHttp(port) }
     private val mapper = JsonMapper.builder().build()
 
@@ -250,7 +253,11 @@ class AuthEndpointTest(
 
         assertThat(http.post("/ddays", """{"name":"private","date":"2027-01-01"}""", first.access).status).isEqualTo(201)
         assertThat(http.post("/ddays", """{"name":"other","date":"2027-01-01"}""", other.access).status).isEqualTo(201)
-        assertThat(http.deleteJson("/user", reauth, first.access).status).isEqualTo(204)
+        val deleted = http.deleteJson("/user", reauth, first.access)
+        assertThat(deleted.status).isEqualTo(204)
+        assertThat(deleted.oauthRevocationStatus).isEqualTo("client_action_required")
+        assertThat(deleted.body).isEmpty()
+        verifyNoInteractions(appleRevocation, kakaoRevocation)
         for (table in listOf("app_user", "social_account", "dday", "login_session", "login_log", "account_device", "refresh_token")) {
             assertThat(count(table)).describedAs(table).isEqualTo(1)
         }
@@ -271,87 +278,132 @@ class AuthEndpointTest(
     }
 
     @Test
-    fun `Apple requires an authorization code and preserves the account on revocation failure`() {
+    fun `Apple missing code or failed revocation does not retain a verified account`() {
+        val missingSubject = UUID.randomUUID().toString()
+        val missing = session(provider = "apple", subject = missingSubject)
+        org.mockito.Mockito
+            .`when`(appleRevocation.prepare(missingSubject, null))
+            .thenReturn(manualRevocation())
+        val missingResult = http.deleteJson("/user", """{"provider":"apple","token":"$missingSubject"}""", missing.access)
+        assertThat(missingResult.status).isEqualTo(204)
+        assertThat(missingResult.oauthRevocationStatus).isEqualTo("manual_action_required")
+        assertThat(http.get("/user", missing.access).status).isEqualTo(401)
+
         val subject = UUID.randomUUID().toString()
         val session = session(provider = "apple", subject = subject)
-        val withoutCode = """{"provider":"apple","token":"$subject"}"""
         val withCode = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
         assertThat(http.post("/ddays", """{"name":"Trip","date":"2027-01-01"}""", session.access).status).isEqualTo(201)
-        assertThat(http.deleteJson("/user", withoutCode, session.access).status).isEqualTo(400)
-        org.mockito.Mockito
-            .doAnswer {
-                // Same server-side JDBC transaction: DELETE and cascade already ran, but are uncommitted.
+        org.mockito.Mockito.`when`(appleRevocation.prepare(subject, "fresh-code")).thenReturn(
+            PreparedOAuthRevocation {
+                assertThat(
+                    org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isActualTransactionActive(),
+                ).isFalse()
                 assertThat(count("app_user")).isZero()
                 assertThat(count("dday")).isZero()
                 assertThat(count("login_session")).isZero()
-                throw AppleRevocationUnavailableException()
-            }.`when`(appleRevocation)
-            .revoke(subject, "fresh-code")
-        assertThat(http.deleteJson("/user", withCode, session.access).status).isEqualTo(503)
-        assertThat(http.get("/user", session.access).status).isEqualTo(200)
-        assertThat(count("app_user")).isEqualTo(1)
-        assertThat(count("dday")).isEqualTo(1)
-        assertThat(count("login_session")).isEqualTo(1)
-        assertThat(http.get("/ddays", session.access).body).contains("Trip")
-        org.mockito.Mockito
-            .doNothing()
-            .`when`(appleRevocation)
-            .revoke(subject, "fresh-code")
-        assertThat(http.deleteJson("/user", withCode, session.access).status).isEqualTo(204)
+                throw IllegalStateException("synthetic-provider-adapter-failure")
+            },
+        )
+        val result = http.deleteJson("/user", withCode, session.access)
+        assertThat(result.status).isEqualTo(204)
+        assertThat(result.oauthRevocationStatus).isEqualTo("manual_action_required")
+        assertThat(result.body).isEmpty()
         assertThat(http.get("/user", session.access).status).isEqualTo(401)
     }
 
     @Test
-    fun `Apple revocation is not called if scoped account DELETE affects no row`() {
+    fun `Apple mismatched preflight rejects and local delete failure never revokes`() {
         val subject = UUID.randomUUID().toString()
         val session = session(provider = "apple", subject = subject)
         val body = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
+        org.mockito.Mockito
+            .`when`(appleRevocation.prepare(subject, "fresh-code"))
+            .thenThrow(InvalidOAuthTokenException())
+        assertThat(http.deleteJson("/user", body, session.access).status).isEqualTo(401)
+        assertThat(http.get("/user", session.access).status).isEqualTo(200)
+        val prepared = org.mockito.Mockito.mock(PreparedOAuthRevocation::class.java)
+        org.mockito.Mockito
+            .doReturn(prepared)
+            .`when`(appleRevocation)
+            .prepare(subject, "fresh-code")
         org.mockito.Mockito
             .doReturn(0)
             .`when`(users)
             .delete(UUID.fromString(session.userId))
         assertThat(http.deleteJson("/user", body, session.access).status).isEqualTo(500)
-        verify(appleRevocation, never()).revoke(subject, "fresh-code")
+        verifyNoInteractions(prepared)
         assertThat(http.get("/user", session.access).status).isEqualTo(200)
         assertThat(count("app_user")).isEqualTo(1)
     }
 
     @Test
-    fun `refresh racing failed Apple revocation proceeds after withdrawal rollback`() {
+    fun `refresh racing postcommit Apple revocation cannot mint usable credentials`() {
         val subject = UUID.randomUUID().toString()
         val first = session(provider = "apple", subject = subject)
         val second = session(provider = "apple", subject = subject)
         val body = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
         val revoking = CountDownLatch(1)
-        val refreshStarted = CountDownLatch(1)
         val release = CountDownLatch(1)
-        org.mockito.Mockito
-            .doAnswer {
+        org.mockito.Mockito.`when`(appleRevocation.prepare(subject, "fresh-code")).thenReturn(
+            PreparedOAuthRevocation {
                 revoking.countDown()
                 assertThat(release.await(5, TimeUnit.SECONDS)).isTrue()
-                throw AppleRevocationUnavailableException()
-            }.`when`(appleRevocation)
-            .revoke(subject, "fresh-code")
+                OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
+            },
+        )
         Executors.newFixedThreadPool(2).use { executor ->
             val withdrawal = executor.submit<HttpResult> { http.deleteJson("/user", body, first.access) }
             try {
                 assertThat(revoking.await(5, TimeUnit.SECONDS)).isTrue()
-                val refresh =
-                    executor.submit<HttpResult> {
-                        refreshStarted.countDown()
-                        http.post("/auth/refresh", token(second.refresh))
-                    }
-                assertThat(refreshStarted.await(5, TimeUnit.SECONDS)).isTrue()
+                val refresh = executor.submit<HttpResult> { http.post("/auth/refresh", token(second.refresh)) }
+                assertThat(refresh.get(4, TimeUnit.SECONDS).status).isEqualTo(401)
                 release.countDown()
-                assertThat(withdrawal.get(15, TimeUnit.SECONDS).status).isEqualTo(503)
-                val result = open(refresh.get(15, TimeUnit.SECONDS))
-                assertThat(http.get("/user", result.access).status).isEqualTo(200)
+                val result = withdrawal.get(15, TimeUnit.SECONDS)
+                assertThat(result.status).isEqualTo(204)
+                assertThat(result.oauthRevocationStatus).isEqualTo("manual_action_required")
             } finally {
                 release.countDown()
             }
         }
-        assertThat(http.get("/user", first.access).status).isEqualTo(200)
-        assertThat(count("app_user")).isEqualTo(1)
+        assertThat(http.get("/user", first.access).status).isEqualTo(401)
+        assertThat(count("app_user")).isZero()
+    }
+
+    @Test
+    fun `withdrawal dispatches only verified stored provider and rejects wrong provider or subject`() {
+        for ((provider, status) in listOf(
+            "kakao" to OAuthRevocationStatus.REVOKED,
+            "naver" to OAuthRevocationStatus.NOT_ATTEMPTED,
+            "apple" to OAuthRevocationStatus.REVOKED,
+        )) {
+            val subject = UUID.randomUUID().toString()
+            val session = session(provider = provider, subject = subject)
+            val proof = """{"provider":"$provider","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
+            val wrong = """{"provider":"google","token":"$subject"}"""
+            assertThat(http.deleteJson("/user", wrong, session.access).status).isEqualTo(401)
+            assertThat(
+                http.deleteJson("/user", """{"provider":"$provider","token":"other-subject"}""", session.access).status,
+            ).isEqualTo(401)
+            val action = PreparedOAuthRevocation { status }
+            when (provider) {
+                "kakao" -> {
+                    org.mockito.Mockito
+                        .`when`(kakaoRevocation.prepare(subject, subject))
+                        .thenReturn(action)
+                }
+
+                "apple" -> {
+                    org.mockito.Mockito
+                        .`when`(appleRevocation.prepare(subject, "fresh-code"))
+                        .thenReturn(action)
+                }
+            }
+            val deleted = http.deleteJson("/user", proof, session.access)
+            assertThat(deleted.status).isEqualTo(204)
+            assertThat(deleted.oauthRevocationStatus).isEqualTo(status.headerValue)
+            assertThat(http.get("/user", session.access).status).isEqualTo(401)
+        }
     }
 
     @Test

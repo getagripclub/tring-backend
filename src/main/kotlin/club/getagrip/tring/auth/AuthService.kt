@@ -22,7 +22,7 @@ class AuthService(
     private val oauthProperties: OAuthProperties,
     private val identities: OAuthIdentityVerifier,
     private val clock: StorageClock,
-    private val appleRevocation: AppleAccountRevocation,
+    private val providerRevocation: ProviderAccountRevocation,
     private val transactionScope: TransactionUserScope,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -99,7 +99,7 @@ class AuthService(
         loginSessions.revoke(existing.userId, existing.familyId, now)
     }
 
-    fun deleteCurrentUser(request: AccountDeletionRequest) {
+    fun deleteCurrentUser(request: AccountDeletionRequest): OAuthRevocationStatus {
         val authentication = SecurityContextHolder.getContext().authentication
         val userId = currentUserId()
         val sessionId = authentication?.details as? UUID ?: throw AuthenticationRequiredException()
@@ -109,30 +109,36 @@ class AuthService(
         }
         val identity = verify(provider, OAuthLoginRequest(token = request.token, nonce = request.nonce))
         val subject = oauthSubject(identity.providerUserId) ?: throw InvalidOAuthTokenException()
+        val account = socialAccounts.find(provider, subject)
+        if (account?.userId != userId) {
+            throw InvalidOAuthTokenException()
+        }
+        // Provider preflight verifies any separate credential before acquiring the account lock.
+        // The externally irreversible unlink is deferred until the local transaction commits.
+        val prepared = providerRevocation.prepare(account, request)
         transactions.executeWithoutResult {
             users.lockById(userId) ?: throw AuthenticationRequiredException()
             if (!loginSessions.isActive(userId, sessionId, clock.instant())) {
                 throw AuthenticationRequiredException()
             }
-            val account = socialAccounts.find(provider, subject)
-            if (account?.userId != userId) {
+            if (socialAccounts.find(provider, subject)?.id != account.id) {
                 throw InvalidOAuthTokenException()
             }
-            val appleCode =
-                if (provider == OAuthProvider.APPLE) {
-                    request.appleAuthorizationCode?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: throw AppleAuthorizationCodeRequiredException()
-                } else {
-                    null
-                }
             transactionScope.bind(userId)
             check(users.delete(userId) == 1)
-            // Complete the scoped DELETE before provider revocation. If revocation fails, this
-            // transaction rolls back; a provider success cannot be made atomic with DB commit.
-            if (appleCode != null) {
-                appleRevocation.revoke(subject, appleCode)
-            }
         }
+        val result =
+            try {
+                prepared.complete()
+            } catch (_: RuntimeException) {
+                // The account is already gone; never signal that deletion rolled back
+                // because an unexpected provider-adapter failure happened afterward.
+                OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
+            }
+        if (result == OAuthRevocationStatus.MANUAL_ACTION_REQUIRED) {
+            log.warn("{} account deleted; provider revocation not confirmed", provider.displayName)
+        }
+        return result
     }
 
     fun authenticateIdentity(rawAccessToken: String): AccessTokenIdentity? {

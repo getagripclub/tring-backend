@@ -41,14 +41,32 @@ class OAuthConfig {
             properties,
             IdTokenVerifier(HttpJwksKeySource(http, utc), utc),
             AppleRevocationCredentials.resolve(environment, properties),
+            utc,
         )
     }
+
+    @Bean
+    fun providerAccountRevocation(
+        apple: AppleAccountRevocation,
+        kakao: KakaoAccountRevocation,
+    ): ProviderAccountRevocation = ProviderAccountRevocation(apple, kakao)
+
+    @Bean
+    fun kakaoAccountRevocation(
+        properties: OAuthProperties,
+        environment: Environment,
+    ): KakaoAccountRevocation =
+        KakaoAccountRevocation(
+            oauthRestClient(),
+            oauthSetting(environment, "kakao-revocation-app-id", properties.kakaoRevocationAppId, "OAUTH_KAKAO_REVOCATION_APP_ID"),
+        )
 
     private fun oauthRestClient(): RestClient {
         val httpClient =
             HttpClient
                 .newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build()
         val requestFactory = JdkClientHttpRequestFactory(httpClient)
         requestFactory.setReadTimeout(READ_TIMEOUT)
