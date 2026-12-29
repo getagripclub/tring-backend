@@ -16,10 +16,8 @@ scenario=os.environ["FIXTURE_SCENARIO"]
 name=pathlib.Path(sys.argv[0]).name
 args=sys.argv[1:]
 state=root/"state.json"
-d=json.loads(state.read_text())
 with (root/"calls").open("a") as log:log.write(name+" "+" ".join(args)+"\n")
-def finish(code=0):
-    state.write_text(json.dumps(d));sys.exit(code)
+def finish(code=0):sys.exit(code)
 if name=="id":print(0);finish()
 if name=="date":print("20261229T070000Z");finish()
 if name=="openssl":print("7"*64);finish()
@@ -34,11 +32,15 @@ if name=="docker":
     if args[:2]==["network","inspect"]:print("d"*64);finish()
     if args[0]=="inspect":print(json.dumps(["db"]));finish()
     if args[0]=="run":
+        d=json.loads(state.read_text())
         d["migration_calls"]+=1
         assert "TRING_DB_URL=jdbc:postgresql://db:5432/tring" in args and "sha256:"+"f"*64 in args
-        if scenario=="migration-fail":finish(1)
-        d["version"]=14;finish()
+        if scenario!="migration-fail":d["version"]=14
+        temporary=state.with_name("state."+str(os.getpid())+".tmp")
+        temporary.write_text(json.dumps(d));os.replace(temporary,state)
+        finish(1 if scenario=="migration-fail" else 0)
     if "psql" in args:
+        d=json.loads(state.read_text())
         sql=args[-1]
         if "SELECT version FROM" in sql:print(d["version"])
         elif "SELECT current_database()" in sql:print("tring")

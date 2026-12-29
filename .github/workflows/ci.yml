@@ -86,6 +86,8 @@ jobs:
           bash -n scripts/tring-reviewed-rls-migration.sh
           python3 scripts/validate-reviewed-rls-plan.test.py
           python3 scripts/tring-reviewed-rls-migration.test.py
+          bash -n scripts/classify-production-deploy.sh
+          python3 scripts/classify-production-deploy.test.py
       - name: Run PostgreSQL migrations and build
         env:
           TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
