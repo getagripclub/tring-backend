@@ -70,10 +70,15 @@ class SyntheticDatabaseTransferTest {
                 DriverManager.getConnection(target, "tring", password).use { copy(source, it) }
                 data
             }
+        DriverManager.getConnection(target, "tring", password).use { connection ->
+            connection.createStatement().use {
+                it.execute("CREATE ROLE tring_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT")
+            }
+        }
         val destination = flyway(target, "tring", password)
         destination.migrate()
         destination.validate()
-        assertThat(destination.info().applied().mapNotNull { it.version?.version }).containsExactly("8", "9", "10")
+        assertThat(destination.info().applied().mapNotNull { it.version?.version }).containsExactly("8", "9", "10", "11", "12", "13", "14")
         DriverManager.getConnection(target, "tring", password).use {
             assertThat(snapshot(it)).isEqualTo(expected)
             verifyConstraints(it)

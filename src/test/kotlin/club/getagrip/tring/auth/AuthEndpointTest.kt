@@ -30,6 +30,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -275,19 +276,82 @@ class AuthEndpointTest(
         val session = session(provider = "apple", subject = subject)
         val withoutCode = """{"provider":"apple","token":"$subject"}"""
         val withCode = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
+        assertThat(http.post("/ddays", """{"name":"Trip","date":"2027-01-01"}""", session.access).status).isEqualTo(201)
         assertThat(http.deleteJson("/user", withoutCode, session.access).status).isEqualTo(400)
         org.mockito.Mockito
-            .doThrow(AppleRevocationUnavailableException())
-            .`when`(appleRevocation)
+            .doAnswer {
+                // Same server-side JDBC transaction: DELETE and cascade already ran, but are uncommitted.
+                assertThat(count("app_user")).isZero()
+                assertThat(count("dday")).isZero()
+                assertThat(count("login_session")).isZero()
+                throw AppleRevocationUnavailableException()
+            }.`when`(appleRevocation)
             .revoke(subject, "fresh-code")
         assertThat(http.deleteJson("/user", withCode, session.access).status).isEqualTo(503)
         assertThat(http.get("/user", session.access).status).isEqualTo(200)
+        assertThat(count("app_user")).isEqualTo(1)
+        assertThat(count("dday")).isEqualTo(1)
+        assertThat(count("login_session")).isEqualTo(1)
+        assertThat(http.get("/ddays", session.access).body).contains("Trip")
         org.mockito.Mockito
             .doNothing()
             .`when`(appleRevocation)
             .revoke(subject, "fresh-code")
         assertThat(http.deleteJson("/user", withCode, session.access).status).isEqualTo(204)
         assertThat(http.get("/user", session.access).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `Apple revocation is not called if scoped account DELETE affects no row`() {
+        val subject = UUID.randomUUID().toString()
+        val session = session(provider = "apple", subject = subject)
+        val body = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
+        org.mockito.Mockito
+            .doReturn(0)
+            .`when`(users)
+            .delete(UUID.fromString(session.userId))
+        assertThat(http.deleteJson("/user", body, session.access).status).isEqualTo(500)
+        verify(appleRevocation, never()).revoke(subject, "fresh-code")
+        assertThat(http.get("/user", session.access).status).isEqualTo(200)
+        assertThat(count("app_user")).isEqualTo(1)
+    }
+
+    @Test
+    fun `refresh racing failed Apple revocation proceeds after withdrawal rollback`() {
+        val subject = UUID.randomUUID().toString()
+        val first = session(provider = "apple", subject = subject)
+        val second = session(provider = "apple", subject = subject)
+        val body = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
+        val revoking = CountDownLatch(1)
+        val refreshStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        org.mockito.Mockito
+            .doAnswer {
+                revoking.countDown()
+                assertThat(release.await(5, TimeUnit.SECONDS)).isTrue()
+                throw AppleRevocationUnavailableException()
+            }.`when`(appleRevocation)
+            .revoke(subject, "fresh-code")
+        Executors.newFixedThreadPool(2).use { executor ->
+            val withdrawal = executor.submit<HttpResult> { http.deleteJson("/user", body, first.access) }
+            try {
+                assertThat(revoking.await(5, TimeUnit.SECONDS)).isTrue()
+                val refresh =
+                    executor.submit<HttpResult> {
+                        refreshStarted.countDown()
+                        http.post("/auth/refresh", token(second.refresh))
+                    }
+                assertThat(refreshStarted.await(5, TimeUnit.SECONDS)).isTrue()
+                release.countDown()
+                assertThat(withdrawal.get(15, TimeUnit.SECONDS).status).isEqualTo(503)
+                val result = open(refresh.get(15, TimeUnit.SECONDS))
+                assertThat(http.get("/user", result.access).status).isEqualTo(200)
+            } finally {
+                release.countDown()
+            }
+        }
+        assertThat(http.get("/user", first.access).status).isEqualTo(200)
+        assertThat(count("app_user")).isEqualTo(1)
     }
 
     @Test

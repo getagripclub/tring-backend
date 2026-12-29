@@ -62,7 +62,6 @@ class DdayRlsContextTest(
     @BeforeEach
     fun clearSyntheticRows() {
         fixture.admin { it.executeUpdate("DELETE FROM $schema.app_user") }
-        fixture.admin { it.executeUpdate("REVOKE DELETE ON $schema.app_user FROM $role") }
         assertThat(jdbc.sql("SELECT current_user").query(String::class.java).single()).isEqualTo(role)
     }
 
@@ -234,33 +233,79 @@ class DdayRlsContextTest(
     }
 
     @Test
-    fun `existing runtime grant gap is exposed and proposed narrow DELETE grant preserves account cascade under RLS`() {
+    fun `account DELETE RLS restricts raw SQL and HTTP withdrawal to the authenticated owner`() {
         val owner = login()
         val other = login()
         val ownerDday = create(owner)
         val otherDday = create(other)
         val body = """{"provider":"google","token":"${owner.subject}"}"""
-        assertThat(jdbc.sql("SELECT has_table_privilege(current_user, 'app_user', 'DELETE')").query(Boolean::class.java).single()).isFalse()
-        val currentlyDenied = http.deleteJson("/user", body, owner.access)
-        assertThat(currentlyDenied.status).isEqualTo(500)
-        assertThat(mapper.readTree(currentlyDenied.body).path("code").asString()).isEqualTo("INTERNAL_SERVER_ERROR")
+        val wrong = """{"provider":"google","token":"${other.subject}"}"""
+
+        assertThat(
+            jdbc
+                .sql(
+                    """
+                    SELECT has_table_privilege(current_user,'app_user','DELETE')
+                        AND NOT has_table_privilege(current_user,'app_user','UPDATE')
+                        AND has_column_privilege(current_user,'app_user','email','UPDATE')
+                        AND has_column_privilege(current_user,'app_user','nickname','UPDATE')
+                        AND NOT has_column_privilege(current_user,'app_user','id','UPDATE')
+                        AND NOT has_column_privilege(current_user,'app_user','created_at','UPDATE')
+                    """.trimIndent(),
+                ).query(Boolean::class.java)
+                .single(),
+        ).isTrue()
+        assertThat(jdbc.sql("DELETE FROM app_user").update()).isZero()
+        assertThatThrownBy { jdbc.sql("UPDATE app_user SET id=id").update() }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { jdbc.sql("UPDATE app_user SET created_at=created_at").update() }.isInstanceOf(DataAccessException::class.java)
+
+        authenticate(owner.id)
+        tx.executeWithoutResult { status ->
+            scope.bind()
+            // Auth SELECT is intentionally not owner-restricted, but DELETE must also pass its own policy.
+            assertThat(jdbc.sql("SELECT id FROM app_user").query(UUID::class.java).list()).containsExactlyInAnyOrder(owner.id, other.id)
+            assertThat(jdbc.sql("DELETE FROM app_user WHERE id=:id").param("id", other.id).update()).isZero()
+            assertThat(jdbc.sql("DELETE FROM app_user RETURNING id").query(UUID::class.java).list()).containsExactly(owner.id)
+            assertThat(jdbc.sql("SELECT id FROM app_user").query(UUID::class.java).list()).containsExactly(other.id)
+            assertThat(visible()).isEmpty()
+            status.setRollbackOnly()
+        }
+        SecurityContextHolder.clearContext()
+        assertThat(setting()).isEmpty()
+        assertThat(jdbc.sql("DELETE FROM app_user").update()).isZero()
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                jdbc.sql("SELECT set_config('app.user_id','invalid',true)").query(String::class.java).single()
+                jdbc.sql("DELETE FROM app_user").update()
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+
+        // Existing pre-auth login/profile update and refresh obtain user row locks with only profile-column UPDATE.
+        val relogin = http.post("/auth/oauth/google", oauthLoginJson(owner.subject, "updated@example.invalid", "Updated"))
+        assertThat(relogin.status).isEqualTo(200)
+        assertThat(
+            mapper
+                .readTree(relogin.body)
+                .path("user")
+                .path("id")
+                .asString(),
+        ).isEqualTo(owner.id.toString())
+        assertThat(http.post("/auth/refresh", """{"refreshToken":"${owner.refresh}"}""").status).isEqualTo(200)
+        assertThat(http.get("/user", owner.access).body).contains("Updated")
+        assertThat(http.deleteJson("/user", wrong, owner.access).status).isEqualTo(401)
         assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(200)
-        // Test-only rehearsal of the separate reviewed role change. This is not a production grant.
-        fixture.admin { it.executeUpdate("GRANT DELETE ON $schema.app_user TO $role") }
-        try {
-            assertThat(http.deleteJson("/user", body, owner.access).status).isEqualTo(204)
-            assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(401)
-            assertThat(http.get("/ddays/$otherDday", other.access).status).isEqualTo(200)
-            fixture.admin { statement ->
-                for (table in listOf("dday", "social_account", "login_session", "login_log", "refresh_token")) {
-                    statement.executeQuery("SELECT count(*) FROM $schema.$table WHERE user_id = '${owner.id}'").use {
-                        assertThat(it.next()).isTrue()
-                        assertThat(it.getLong(1)).isZero()
-                    }
+        assertThat(http.deleteJson("/user", body, owner.access).status).isEqualTo(204)
+        assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(401)
+        assertThat(http.get("/ddays/$otherDday", other.access).status).isEqualTo(200)
+        assertThat(setting()).isEmpty()
+        assertThat(jdbc.sql("DELETE FROM app_user").update()).isZero()
+        fixture.admin { statement ->
+            for (table in listOf("dday", "social_account", "login_session", "login_log", "refresh_token", "account_device")) {
+                statement.executeQuery("SELECT count(*) FROM $schema.$table WHERE user_id = '${owner.id}'").use {
+                    assertThat(it.next()).isTrue()
+                    assertThat(it.getLong(1)).isZero()
                 }
             }
-        } finally {
-            fixture.admin { it.executeUpdate("REVOKE DELETE ON $schema.app_user FROM $role") }
         }
     }
 
@@ -377,12 +422,13 @@ class DdayRlsContextTest(
 
 private class RlsFixture : AutoCloseable {
     val schema = TestPostgres.schema()
-    val role = "rls_app_" + UUID.randomUUID().toString().replace("-", "")
+    val role = "tring_app"
     private val migrationRole = "rls_owner_" + UUID.randomUUID().toString().replace("-", "")
     val password = UUID.randomUUID().toString()
     val jdbcUrl = TestPostgres.url + (if ("?" in TestPostgres.url) "&" else "?") + "currentSchema=$schema"
 
     init {
+        TestPostgres.prepareRuntimeRole()
         Flyway
             .configure()
             .dataSource(TestPostgres.url, TestPostgres.user, TestPostgres.password)
@@ -392,9 +438,7 @@ private class RlsFixture : AutoCloseable {
             .load()
             .migrate()
         admin { statement ->
-            statement.execute(
-                "CREATE ROLE $role LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '$password'",
-            )
+            statement.execute("ALTER ROLE $role LOGIN PASSWORD '$password'")
             statement.execute("CREATE ROLE $migrationRole NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT")
             statement.execute("ALTER SCHEMA $schema OWNER TO $migrationRole")
             for (table in listOf(
@@ -414,24 +458,18 @@ private class RlsFixture : AutoCloseable {
             }
             statement.execute("ALTER TYPE $schema.device_platform OWNER TO $migrationRole")
             statement.execute("GRANT USAGE ON SCHEMA $schema TO $role")
-            // Match current DatabaseMigration grants, including the known app_user DELETE gap.
+            // Match current DatabaseMigration grants, with command-specific RLS on account DELETE.
             statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON $schema.dday, $schema.holiday, $schema.refresh_token TO $role")
             statement.execute(
-                "GRANT SELECT, INSERT, UPDATE ON $schema.app_user, $schema.social_account, $schema.device, " +
+                "GRANT SELECT, INSERT, UPDATE ON $schema.social_account, $schema.device, " +
                     "$schema.account_device, $schema.login_session TO $role",
             )
+            statement.execute("GRANT SELECT, INSERT, DELETE ON $schema.app_user TO $role")
+            statement.execute("GRANT UPDATE (email, nickname) ON $schema.app_user TO $role")
             statement.execute("GRANT SELECT, INSERT ON $schema.login_log, $schema.admin_alert TO $role")
             statement.execute("GRANT UPDATE (delivery_status, finished_at) ON $schema.admin_alert TO $role")
             statement.execute("GRANT USAGE ON TYPE $schema.device_platform TO $role")
             statement.execute("GRANT SELECT ON $schema.flyway_schema_history TO $role")
-            statement.execute(
-                """
-                CREATE POLICY dday_owner ON $schema.dday FOR ALL TO $role
-                USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
-                WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
-                """.trimIndent(),
-            )
-            statement.execute("ALTER TABLE $schema.dday ENABLE ROW LEVEL SECURITY")
         }
     }
 
@@ -444,7 +482,7 @@ private class RlsFixture : AutoCloseable {
     override fun close() {
         admin {
             it.execute("DROP SCHEMA $schema CASCADE")
-            it.execute("DROP ROLE $role")
+            it.execute("ALTER ROLE $role NOLOGIN PASSWORD NULL")
             it.execute("DROP ROLE $migrationRole")
         }
     }

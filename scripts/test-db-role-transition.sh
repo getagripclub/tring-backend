@@ -76,7 +76,31 @@ ALTER SCHEMA public OWNER TO tring;
 SQL
 provision
 migrate
-[[ "$(runtime_sql -Atc "SELECT name FROM dday WHERE id = '33333333-3333-4333-8333-333333333333'")" == 'legacy fixture' ]]
+[[ "$(runtime_sql -qAt <<'SQL'
+BEGIN;
+SELECT set_config('app.user_id','11111111-1111-4111-8111-111111111111',true) \g /dev/null
+SELECT name FROM dday WHERE id = '33333333-3333-4333-8333-333333333333';
+ROLLBACK;
+SQL
+)" == 'legacy fixture' ]]
+# An unrelated role with accidental table grants still has no RLS policies for app_user.
+admin_sql <<'SQL'
+CREATE ROLE tring_withdrawal_denied_fixture NOLOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA public TO tring_withdrawal_denied_fixture;
+GRANT SELECT, DELETE ON public.app_user TO tring_withdrawal_denied_fixture;
+SET ROLE tring_withdrawal_denied_fixture;
+DO $$
+DECLARE affected INTEGER;
+BEGIN
+    PERFORM set_config('app.user_id','11111111-1111-4111-8111-111111111111',true);
+    DELETE FROM public.app_user;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN RAISE EXCEPTION 'Non-runtime role unexpectedly deleted accounts'; END IF;
+END $$;
+RESET ROLE;
+DROP OWNED BY tring_withdrawal_denied_fixture;
+DROP ROLE tring_withdrawal_denied_fixture;
+SQL
 runtime_sql < scripts/verify-db-runtime.sql
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 env -i PATH="$PATH" HOME="$tmp" TRING_DB_URL="$url" TRING_DB_USER=tring_app TRING_DB_PASSWORD="$runtime" JWT_SECRET="$jwt" \

@@ -23,6 +23,7 @@ class AuthService(
     private val identities: OAuthIdentityVerifier,
     private val clock: StorageClock,
     private val appleRevocation: AppleAccountRevocation,
+    private val transactionScope: TransactionUserScope,
     transactionManager: PlatformTransactionManager,
 ) {
     private val transactions = TransactionTemplate(transactionManager)
@@ -100,8 +101,8 @@ class AuthService(
 
     fun deleteCurrentUser(request: AccountDeletionRequest) {
         val authentication = SecurityContextHolder.getContext().authentication
-        val userId = authentication?.principal as? UUID ?: throw AuthenticationRequiredException()
-        val sessionId = authentication.details as? UUID ?: throw AuthenticationRequiredException()
+        val userId = currentUserId()
+        val sessionId = authentication?.details as? UUID ?: throw AuthenticationRequiredException()
         val provider = OAuthProvider.fromPath(request.provider) ?: throw UnsupportedOAuthProviderException()
         if (!oauthProperties.isConfigured(provider)) {
             throw OAuthProviderNotConfiguredException(provider)
@@ -117,13 +118,20 @@ class AuthService(
             if (account?.userId != userId) {
                 throw InvalidOAuthTokenException()
             }
-            if (provider == OAuthProvider.APPLE) {
-                val code =
+            val appleCode =
+                if (provider == OAuthProvider.APPLE) {
                     request.appleAuthorizationCode?.trim()?.takeIf { it.isNotEmpty() }
                         ?: throw AppleAuthorizationCodeRequiredException()
-                appleRevocation.revoke(subject, code)
-            }
+                } else {
+                    null
+                }
+            transactionScope.bind(userId)
             check(users.delete(userId) == 1)
+            // Complete the scoped DELETE before provider revocation. If revocation fails, this
+            // transaction rolls back; a provider success cannot be made atomic with DB commit.
+            if (appleCode != null) {
+                appleRevocation.revoke(subject, appleCode)
+            }
         }
     }
 

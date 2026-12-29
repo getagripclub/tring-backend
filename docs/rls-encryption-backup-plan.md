@@ -6,7 +6,7 @@
 
 - 현재 `dday`는 디데이 도메인 테이블이다. V8은 제목만 서버 측 AES-256-GCM으로 암호화하며 `name_format=0`은 기존 평문, `1`은 암호문이다. API는 HTTPS로 기존 JSON을 주고받는다. E2EE가 아니므로 서버 권한을 가진 사람의 의도적인 복호화를 방지하지는 못한다.
 - 기존 서비스·저장소의 소유권 검증(`WHERE user_id = ...`)을 유지한다. RLS는 누락된 조회 조건에 대한 추가 방어선이지 인증 필터나 SQL 인젝션 방어를 대체하지 않는다.
-- 최초에는 일정 테이블에만 적용한다. 태그·반복 관계 테이블을 도입할 때는 모든 소유권 경로를 별도로 검증한다. 달력 VIEW를 도입하면 `security_invoker=true`로 호출자 기준 정책을 적용하며, 공휴일은 개인 일정과 구분한다. 개인별 데이터 전체를 포함한 materialized view는 원본 테이블의 RLS 보호가 자동으로 이어진다고 가정하지 않는다.
+- 최초에는 일정 테이블과 app_user의 삭제 경계에만 적용한다. 회원 SELECT/INSERT/UPDATE는 기존 인증 흐름을 위해 별도 명시 정책을 사용한다. 태그·반복 관계 테이블을 도입할 때는 모든 소유권 경로를 별도로 검증한다. 달력 VIEW를 도입하면 `security_invoker=true`로 호출자 기준 정책을 적용하며, 공휴일은 개인 일정과 구분한다. 개인별 데이터 전체를 포함한 materialized view는 원본 테이블의 RLS 보호가 자동으로 이어진다고 가정하지 않는다.
 - 이미 적용된 Flyway V1~V8은 수정하지 않는다. RLS 정책과 역할 변경은 검토된 후속 릴리스로 진행한다.
 
 ## 2. 인증 정보와 DB 권한의 전달
@@ -86,9 +86,9 @@ JWT 테스트와 DB 정책 직접 테스트가 모두 필요하다. 운영 서�
 - 격리 통합 테스트의 별도 runtime/migration 역할은 현재 테이블 grant를 재현하고 실제 non-owner 연결에서 정책을 검증한다. 테스트 초기화는 운영 startup 역할 검증과 실제 migration 자격 증명을 실행하는 것이 아니므로 운영 ACL·역할 검증을 대신하지 않는다.
 - 로컬 PostgreSQL 17 구조 리허설: 합성 2행 RLS 테이블에서 일반 앱 역할의 기본 pg_dump가 정책 누락 위험 때문에 실패했고, 별도 소유자 역할의 전체 dump 및 빈 DB pg_restore --exit-on-error가 성공했다. 복원 후 2행·RLS·정책·소유권을 확인했고, 앱 역할은 missing context 0행, 사용자 컨텍스트 1행, 커밋 후 0행이었다. 이 리허설에는 실제 운영 백업·암호화 키·복구 시점이 포함되지 않았다.
 
-### 2단계: D-Day RLS 활성화 (별도 승인 후)
+### 2단계: 회원 탈퇴 및 D-Day RLS 활성화 (별도 승인 후)
 
-새로운 Flyway 버전(V12 다음 버전, 실제 최신 main 기준으로 번호 재확인)에 다음 정책만 추가하는 것을 제안한다. 기존 버전 파일의 수정은 금지한다. 운영 역할 명칭은 적용 전에 메타데이터로 재검증한다.
+V13의 app_user DELETE RLS 및 V14의 다음 D-Day 정책을 별도 신규 Flyway 버전으로 검토한다(최신 main 기준 번호 재확인). 기존 버전 파일의 수정은 금지한다. 운영 역할 명칭은 적용 전에 메타데이터로 재검증한다.
 
     CREATE POLICY dday_owner ON public.dday
         FOR ALL TO tring_app
@@ -96,13 +96,27 @@ JWT 테스트와 DB 정책 직접 테스트가 모두 필요하다. 운영 서�
         WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
     ALTER TABLE public.dday ENABLE ROW LEVEL SECURITY;
 
-- tring_app은 비소유자·NOSUPERUSER·NOBYPASSRLS·NOINHERIT이며 다른 역할의 멤버가 아니어야 한다. 정책 없는 역할에는 기본 거부, missing/empty context는 매칭되지 않는다. 잘못된 UUID는 오류로 fail-closed한다. 마이그레이션 소유자의 별도 작업 경계는 유지하므로 FORCE RLS는 이 최초 도입 범위에 포함하지 않는다. 다른 테이블(특히 auth/session/user·holiday·alert)에는 RLS를 확대하지 않는다.
+- tring_app은 비소유자·NOSUPERUSER·NOBYPASSRLS·NOINHERIT이며 다른 역할의 멤버가 아니어야 한다. 정책 없는 역할에는 기본 거부, missing/empty context는 매칭되지 않는다. 잘못된 UUID는 오류로 fail-closed한다. 마이그레이션 소유자의 별도 작업 경계는 유지하므로 FORCE RLS는 이 최초 도입 범위에 포함하지 않는다. app_user는 V13의 별도 command 정책만 적용하고 다른 auth/session·holiday·alert 테이블에는 RLS를 확대하지 않는다.
 - 앱의 backfill flag는 꺼야 한다. RLS에서 사용자 컨텍스트 없이 해당 서비스가 읽는 건수는 0일 수 있으므로 이를 전체 암호화 완료 증거로 사용하지 않는다. 별도 소유자/백업 경로의 name_format=0 집계로 선행 확인한다.
-- 운영 tring_app의 app_user DELETE 권한 부재를 읽기 전용 메타데이터에서 확인했고, 동일 grant의 격리 환경에서 기존 회원 탈퇴 실패를 재현했다. 실제 운영 계정의 탈퇴를 시도하지 않았다. 이 단계의 스키마·권한 변경과 혼합하지 않는다. 별도 검토된 권한 수정 릴리스에서 DatabaseMigration의 grant에 app_user DELETE만 추가하고 역할 전환/검증 테스트를 강화한다. 실제 운영 grant를 적용하기 전 백업 및 의도 확인 후 승인받고, 제한 역할의 합성 회원 탈퇴와 cascade를 재검증한다. 다른 auth 관련 테이블의 직접 DELETE는 추가하지 않는다.
+- 운영 tring_app의 app_user DELETE 권한 부재를 읽기 전용 메타데이터에서 확인했고, 동일 grant의 격리 환경에서 기존 회원 탈퇴 실패를 재현했다. 사용자가 선택한 최종 방향은 runtime에 직접 DELETE 권한을 주고 RLS로 자기 행만 삭제하게 하는 것이다. V13은 app_user에 SELECT USING TRUE, INSERT WITH CHECK TRUE, UPDATE USING/WITH CHECK TRUE 및 별도 DELETE USING (id = NULLIF(current_setting('app.user_id', true), '')::uuid)를 각각 tring_app에 부여한다. FOR ALL 정책은 절대로 추가하지 않는다. PostgreSQL DELETE에서 WHERE/RETURNING 등 읽기까지 수행하면 SELECT 정책도 필요하지만 DELETE 조건은 별도로 적용되므로 SELECT TRUE가 DELETE 소유자 제한을 해제하지 않는다.
+- 사용자 UUID가 필요한 탈퇴에서 기존 재인증·활성 세션/소유자 잠금 후 local GUC를 바인딩하고, 서비스의 DELETE WHERE id=:id는 유지한다. Apple의 경우 authorization code를 체크한 뒤 DB scoped DELETE가 1행 완료되었는지 확인하고(미커밋) 제공자 revoke를 호출한다. 제공자 실패는 DB 트랜잭션을 롤백한다. 그러나 제공자 revoke 성공 이후 DB commit 실패 가능성은 남으므로 외부 제공자와 DB 사이의 완전한 원자성을 보장한다고 말하지 않는다. Cascade 행 잠금은 제공자 호출 동안 유지될 수 있어 기존 timeout과 동시성 테스트를 확인한다. missing/empty는 0행, 잘못된 UUID는 오류로 fail-closed, 다른 소유자 DELETE는 0행, WHERE가 누락된 DELETE도 현재 UUID의 1행만 삭제한다. FK cascade는 그대로이며 직접 child DELETE/DDL/TRUNCATE/BYPASSRLS 권한을 추가하지 않는다.
+- 기존 OAuth pre-auth 조회·가입·프로필 동기화를 유지하기 때문에 app_user SELECT/INSERT/UPDATE 정책 자체로 읽기·수정을 소유자별 제한하는 것은 아니다. UPDATE 권한은 실제 updateProfile SQL의 email/nickname 열로 좁히고 id/created_at 변경을 금지하여 행 식별자를 바꿔 DELETE 제한을 우회하지 못하게 한다. PostgreSQL SELECT FOR NO KEY UPDATE는 적어도 한 열의 UPDATE 권한으로 기존 세션/로그인 직렬화를 유지한다. 실제 제한 role 테스트로 확인한다.
+- 임의 SQL 실행자가 GUC를 변경하면 다른 UUID를 설정할 수 있기 때문에 RLS는 SQL 인젝션/탈취된 runtime DB 자격증명에 대한 완전한 권한 경계가 아니다. 검증된 요청의 소유권 WHERE 누락을 방어하는 추가 계층이다. SECURITY DEFINER 탈퇴 함수는 사용하지 않는다.
 - 정책은 리뷰된 마이그레이션·양 슬롯 호환 계획과 함께 적용해야 한다. 현재 Blue-Green 가드는 schema/runtime diff를 의도적으로 거부한다. 일반 자동 CD 실패를 가드 수정/우회·수동 무단 적용으로 해결하지 않는다. 별도 운영 변경 계획으로 검토된 절차를 확정한 후 마이그레이션과 도메인 API 검증을 진행한다.
 - 운영 백업의 최신 성공 시간, 별도 저장소·보존 및 실제 빈 DB 복구 성공, 키 보존, RPO/RTO는 1단계 변경만으로 검증된 사실이 아니다. 승인된 전체 백업 역할로 RLS 활성 상태에서 pg_dump와 pg_restore --exit-on-error 리허설을 격리 환경에서 수행한다. DDL/정책/role ACL과 소유자별 건수, 암호화 format, 표본 복호화, 회원 탈퇴 cascade를 확인하고 누락·복원 불일치 시 적용하지 않는다.
-- 적용 전: 양 슬롯 호환, 실제 role/ACL, legacy plaintext 0, 백업·복구 확인, 부하·잠금·maintenance window 승인, 테스트용 격리 JWT/합성 사용자만 사용. 적용 후: 대상 테이블 정책 1개 및 RLS 활성, 기존 owner WHERE 유지, 공개 ping 및 인증 제외 경로, 격리 A/B 읽기/쓰기/권한 시험, 로그 오류·latency 확인. 운영 실사용 계정을 테스트 목적으로 삭제하지 않는다.
+- 적용 전: 양 슬롯 호환, 실제 role/ACL, legacy plaintext 0, 백업·복구 확인, 부하·잠금·maintenance window 승인, 테스트용 격리 JWT/합성 사용자만 사용. 적용 후: app_user 4개 및 dday 1개 command 정책과 RLS 활성, 기존 owner WHERE 유지, 공개 ping 및 인증 제외 경로, 격리 A/B 읽기/쓰기/권한 시험, 로그 오류·latency 확인. 운영 실사용 계정을 테스트 목적으로 삭제하지 않는다.
 - 롤백: 문제가 생기면 이전 **1단계 이상**의 RLS 호환 슬롯으로 전환한다. RLS 미지원 이미지에는 트래픽을 보내지 않고, 검증된 호환 슬롯이 없다면 영향을 받은 일정을 일시 중지하고 승인된 forward recovery를 수행한다. 원칙적으로 RLS를 끄거나 앱에 BYPASSRLS, 임의 UUID를 부여하지 않는다. 예외적인 정책 변경/스키마 롤백 또는 데이터 복구는 별도 승인 및 새로운 마이그레이션으로만 검토한다. 운영 DB를 자동으로 덮어쓰지 않는다.
+
+
+### 운영 변경 실행 조건 및 순서 (검토 초안, 승인·실행되지 않음)
+
+1. 1단계 CD 성공과 활성 슬롯 SHA, RLS 미적용(0개), app_user 직접 DELETE 미부여, runtime/소유자 role metadata를 읽기 전용으로 확인한다. 승인된 유지보수 시간 내 같은 1단계 이미지로 반대 슬롯도 검증하고, 정책 도입 전 1단계 이상으로 복구할 수 있는 이미지·구성을 확보한다.
+2. 기존 deploy-oci-bluegreen.sh의 Guard는 새 migration과 database 코드 차이를 거부한다. V12 전용 기존 single-slot deploy-oci-release.sh를 편법으로 실행하지 않는다. 이 변경에 한해 **코드 리뷰·CI가 완료된 정확한 목표 SHA, 기존 DB V12 및 현재 활성 리비전, V13/V14 파일 SHA-256, 허용 파일 목록, 별도 migration role**을 검증하는 운영자 승인형 one-shot 경로를 먼저 별도 제안·테스트·승인한다. 일반 SSH 배포 계정에 DB 자격증명이나 임의 root 명령을 부여하지 않는다. 일반 Guard의 기본 거부 조건은 그대로 유지한다.
+3. 배포 host lock을 획득, pending marker 없음 확인 후 기존 컨테이너/라우터/리비전/DB 식별자 보존. 운영자의 승인된 암호화 전체 DB·role/ACL·구성 백업을 생성하고 백업 checksum, 암호화·키 별도 보관, 빈 DB 복구 리허설에서 정책·전체 행/암호화 형식/복호화 검증을 완료한다. 실제 운영 백업의 성공 시각, 보존·복구 증거 없이 진행하지 않는다. backfill flag 비활성 및 독립 소유자 집계 legacy 0행도 확인한다.
+4. 정확한 CI 승인 이미지의 기존 --migrate-db 진입점을 별도 migration 자격증명으로 같은 DB 네트워크에서 실행한다. Flyway V13/V14 성공 및 validate, app_user DELETE=true, profile column UPDATE만 허용, app_user RLS/정책 4개 및 dday RLS/정책 1개, 테이블 owner/role metadata를 검사한다. migration 트랜잭션 잠금과 앱 간 호환을 격리에서 검증하며 문제가 있으면 롤아웃 중지하고 pending 상태 기록과 별도 운영자 검토를 남긴다.
+5. 새 후보 이미지를 비활성 슬롯에서 시작하고 health/ping, 보호 API 401, synthetic JWT를 이용한 격리 A/B 소유권 및 탈퇴 검증 결과를 확인한다. 운영 실계정 삭제/생성은 테스트하지 않는다. 정상일 때만 router 전환 및 기존 worker graceful drain, 리비전 marker 갱신과 DB 컨테이너 불변 확인. 전환 후 반대 슬롯도 같은 RLS 호환 버전으로 갱신 가능하도록 검증한다.
+6. 실패 시 RLS 미지원 이미지로 복구하지 않는다. V13/V14 후 1단계 이미지는 D-Day/GUC 및 기존 인증/프로필 정책과 호환되지만 탈퇴에서 GUC를 바인딩하지 않아 DELETE 0행으로 실패하고 데이터가 삭제되지 않는다. 이전 앱은 Apple 설정이 활성인 경우 DB DELETE 실패 전에 제공자 revoke를 호출할 수 있으므로 탈퇴가 완전히 차단되었다고 단정하지 않는다. 현재 설정 유효성과 별개로 운영자에게 이 위험을 고지하고 phase2 탈퇴 context 지원 이미지로 forward recovery를 우선한다. 메서드별 임시 차단이 필요하면 별도 승인 후에만 적용한다. Flyway validate/future migration, 실제 구/신 앱 부팅 및 읽기/쓰기 호환은 격리 릴리스 리허설에서 검증하기 전 운영에 단정하지 않는다. RLS를 꺼서 복구하거나 RLS 없는 광범위 DELETE/BYPASSRLS를 주지 않는다. DB 자동 복원 금지.
+
 
 ## 참고
 

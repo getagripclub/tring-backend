@@ -7,17 +7,40 @@ case "${1:-}" in
     --check) [[ $# == 1 ]] || exit 2; mode=check ;;
     --rehearse) [[ $# == 1 ]] || exit 2; mode=rehearse ;;
     --apply) [[ $# == 2 && "$2" =~ ^[a-f0-9]{40}$ ]] || exit 2; mode=apply; requested=$2 ;;
+    # Never exposed through the SSH gate/runner. Operator installs this exact reviewed runner.
+    --apply-reviewed-rls)
+        [[ $# == 2 && "$2" =~ ^[a-f0-9]{40}$ && $(id -u) == 0 ]] || exit 2
+        mode=reviewed; requested=$2 ;;
     *) exit 2 ;;
 esac
+if [[ "$mode" == reviewed ]]; then
+    config=/etc/tring-deploy.conf
+    [[ -f "$config" && ! -L "$config" && "$(stat -c %u "$config")" == 0 ]] || die 'Untrusted static deployment configuration.'
+    permissions=$(stat -c %a "$config")
+    (( (8#$permissions & 022) == 0 )) || die 'Deployment config is writable by non-root.'
+    source "$config"
+    [[ "$(pwd -P)" == "$(realpath "${TRING_DEPLOY_RELEASE_DIR:?Missing release directory}")" ]] ||
+        die 'Reviewed migration must run from configured release directory.'
+    export TRING_DEPLOY_MIGRATION_ENV TRING_DEPLOY_BACKUP_DIR TRING_DEPLOY_BACKUP_KEY_DIR
+    for file in compose.yaml app.env pg-admin.env ACTIVE_RELEASE DEPLOYED_SHA; do
+        [[ -f "$file" && ! -L "$file" ]] || die 'Unexpected release file type.'
+    done
+    [[ ! -L .app-deploy.lock && ! -L .app-deploy-pending ]] || die 'Unexpected symlink in release markers.'
+fi
 [[ -f compose.yaml && -f app.env && -f DEPLOYED_SHA && -f ACTIVE_RELEASE && ! -L compose.yaml && ! -L ACTIVE_RELEASE ]] || die 'Invalid blue-green release directory.'
 router_dir=${TRING_DEPLOY_ROUTER_DIR:?Missing root-owned deployment configuration}
 public_base=${TRING_DEPLOY_PUBLIC_BASE:?Missing public API base}
 router_url=http://127.0.0.1:18090
 router_template=${TRING_DEPLOY_ROUTER_TEMPLATE:-/usr/local/libexec/tring-router.conf.template}
+if [[ "$mode" == reviewed ]]; then
+    [[ -d "$router_dir" && ! -L "$router_dir" && -f "$router_dir/default.conf" && ! -L "$router_dir/default.conf" &&
+       -f "$router_template" && ! -L "$router_template" ]] || die 'Unexpected router path type.'
+fi
 compose=(docker compose -p tring-pg --project-directory "$PWD" -f compose.yaml)
 if [[ "$mode" != check ]]; then
     exec 9>.app-deploy.lock
     flock -n 9 || die 'Deployment already running.'
+    if [[ "$mode" == reviewed ]]; then chown --reference=ACTIVE_RELEASE .app-deploy.lock; fi
     [[ ! -e .app-deploy-pending ]] || die 'Pending release requires inspection.'
 fi
 read -r active current extra < ACTIVE_RELEASE
@@ -61,12 +84,19 @@ db_unchanged() { [[ "$("${compose[@]}" ps -q db)" == "$db_id" && "$(metadata db)
 [[ -z $(docker port "$db_id") ]] || die 'DB published.'
 route_ok "$active" || die 'Current router and public path disagree.'
 printf 'Active slot %s; revision %s; public checks healthy.\n' "$active" "$current"
-if [[ "$mode" == rehearse ]]; then requested=$current; else [[ "$mode" == apply && "$requested" != "$current" ]] || exit 0; fi
+if [[ "$mode" == rehearse ]]; then
+    requested=$current
+elif [[ "$mode" == reviewed && "$requested" == "$current" ]]; then
+    die 'Reviewed migration target is already active.'
+else
+    [[ ( "$mode" == apply || "$mode" == reviewed ) && "$requested" != "$current" ]] || exit 0
+fi
 
 scratch=$(mktemp -d "$PWD/.bg-deploy-XXXXXXXX")
 route_attempted=0
 candidate_started=0
 committed=0
+migration_started=0
 drained() {
     local processes
     for ((i=0; i<45; i++)); do
@@ -81,6 +111,7 @@ switch_route() {
     local file=$1 temp
     temp=$(mktemp "$router_dir/.route-XXXXXXXX")
     install -m 644 "$file" "$temp"
+    if [[ "$mode" == reviewed ]]; then chown --reference="$router_dir/default.conf" "$temp"; fi
     mv -f "$temp" "$router_dir/default.conf"
     docker exec tring-router nginx -t >/dev/null 2>&1 && docker exec tring-router nginx -s reload >/dev/null 2>&1
 }
@@ -121,15 +152,20 @@ cleanup() {
         fi
         if [[ -f "$scratch/compose.previous" ]]; then
             install -m 600 "$scratch/compose.previous" "$scratch/restore.yaml"
+            if [[ "$mode" == reviewed ]]; then chown --reference="$scratch/compose.previous" "$scratch/restore.yaml"; fi
             mv -f "$scratch/restore.yaml" compose.yaml
         fi
-        if [[ -f .app-deploy-pending ]] && route_ok "$active" && db_unchanged; then
+        if ((!migration_started)) && [[ -f .app-deploy-pending ]] && route_ok "$active" && db_unchanged; then
             printf '%s %s\n' "$active" "$current" > "$scratch/ACTIVE_RELEASE"
             printf '%s\n' "$current" > "$scratch/DEPLOYED_SHA"
+            if [[ "$mode" == reviewed ]]; then chown --reference=ACTIVE_RELEASE "$scratch/ACTIVE_RELEASE"; chown --reference=DEPLOYED_SHA "$scratch/DEPLOYED_SHA"; fi
             mv -f "$scratch/ACTIVE_RELEASE" ACTIVE_RELEASE
             mv -f "$scratch/DEPLOYED_SHA" DEPLOYED_SHA
             rm -f -- .app-deploy-pending
         fi
+    fi
+    if ((status != 0 && migration_started)); then
+        printf 'Reviewed migration may have changed DB; inspect it and retain pending marker. No DB restore performed.\n' >&2
     fi
     rm -rf -- "$scratch"
     exit "$status"
@@ -137,7 +173,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 91' HUP INT TERM
 
-if [[ "$mode" == apply ]]; then
+if [[ "$mode" == apply || "$mode" == reviewed ]]; then
 git clone --quiet --no-checkout --single-branch --branch main https://github.com/getagripclub/tring-backend.git "$scratch/repo"
 tip=$(git -C "$scratch/repo" rev-parse refs/remotes/origin/main)
 if [[ "$requested" != "$tip" ]]; then
@@ -148,10 +184,25 @@ fi
 git -C "$scratch/repo" merge-base --is-ancestor "$current" "$requested" || die 'Non-forward release.'
 # A dual-slot deployment must not apply schema or role changes that are not
 # explicitly reviewed for simultaneous old/new compatibility.
-git -C "$scratch/repo" diff --quiet "$current" "$requested" -- \
-    src/main/resources src/main/kotlin/club/getagrip/dday/time src/main/kotlin/club/getagrip/tring/time src/main/kotlin/club/getagrip/tring/database \
-    compose.yml compose.pg-cron.yml Dockerfile.postgres-cron scripts/provision-db-roles.sql scripts/provision-db-roles.sh scripts/provision-refresh-token-cron.sql ||
-    die 'Schema/runtime changes require an explicitly reviewed compatible migration plan.'
+if [[ "$mode" == reviewed ]]; then
+    approval_dir=/etc/tring-deploy-approved
+    approval="$approval_dir/$requested.json"
+    used="$approval_dir/$requested.used.json"
+    [[ ! -e "$used" && ! -L "$used" ]] || die 'Reviewed authorization was already consumed.'
+    # Both slots must be separately approved and descend from the known phase-one
+    # revision. Different compatible images are fine; an unknown standby is not.
+    old_standby=$("${compose[@]}" ps --all -q "$next_svc")
+    [[ "$old_standby" =~ ^[a-f0-9]{12,64}$ ]] || die 'Expected one known standby container.'
+    standby=$(read_revision "$(docker inspect --format '{{.Image}}' "$old_standby")")
+    [[ "$standby" =~ ^[a-f0-9]{40}$ ]] || die 'Unknown standby revision.'
+    python3 /usr/local/libexec/tring-validate-reviewed-rls-plan "$approval_dir" "$current" "$requested" "$standby" "$scratch/repo" ||
+        die 'Exact reviewed RLS authorization refused.'
+else
+    git -C "$scratch/repo" diff --quiet "$current" "$requested" -- \
+        src/main/resources src/main/kotlin/club/getagrip/dday/time src/main/kotlin/club/getagrip/tring/time src/main/kotlin/club/getagrip/tring/database \
+        compose.yml compose.pg-cron.yml Dockerfile.postgres-cron scripts/provision-db-roles.sql scripts/provision-db-roles.sh scripts/provision-refresh-token-cron.sql ||
+        die 'Schema/runtime changes require an explicitly reviewed compatible migration plan.'
+fi
 mkdir "$scratch/src"
 git -C "$scratch/repo" archive "$requested" | tar -xf - -C "$scratch/src"
 image="tring-app:$requested"
@@ -169,8 +220,8 @@ db_unchanged && route_ok "$active" && [[ "$(metadata "$svc")" == "healthy $app_i
 # The scheduler is idempotent, but avoiding the window also avoids duplicate provider requests.
 while [[ $(TZ=Asia/Seoul date +%H%M) =~ ^(235[5-9]|000[0-5])$ ]]; do sleep 30; done
 drained || die 'Prior nginx workers are still draining.'
-cp compose.yaml "$scratch/compose.previous"
-cp "$router_dir/default.conf" "$scratch/route.previous"
+cp -p compose.yaml "$scratch/compose.previous"
+cp -p "$router_dir/default.conf" "$scratch/route.previous"
 python3 - "$next_svc" "$image" "$scratch/compose.next.yaml" <<'PY'
 import pathlib,re,sys
 original=pathlib.Path("compose.yaml").read_text()
@@ -182,8 +233,18 @@ if count != 1: sys.exit("Expected one slot image")
 pathlib.Path(out).write_text(original[:match.start("body")]+body+original[match.end("body"):])
 PY
 docker compose -p tring-pg --project-directory "$PWD" -f "$scratch/compose.next.yaml" config --quiet >/dev/null 2>&1 || die 'Invalid candidate Compose.'
-printf '%s %s %s\n' "$active" "$current" "$requested" > .app-deploy-pending
+if [[ "$mode" == reviewed ]]; then
+    # Set conservative pending retention before the helper can begin a database mutation.
+    # The helper creates the pending marker only after backup/preflight succeeds.
+    migration_started=1
+    /usr/local/libexec/tring-reviewed-rls-migration "$active" "$current" "$requested" "$standby" "$db_id" "$new_image" "$scratch/repo" ||
+        die 'Reviewed migration failed; inspect before retry.'
+    db_unchanged && route_ok "$active" || die 'Previous compatible slot unhealthy after migration.'
+else
+    printf '%s %s %s\n' "$active" "$current" "$requested" > .app-deploy-pending
+fi
 candidate_started=1
+if [[ "$mode" == reviewed ]]; then chown --reference=compose.yaml "$scratch/compose.next.yaml"; fi
 mv -f "$scratch/compose.next.yaml" compose.yaml
 "${compose[@]}" up -d --no-deps --no-build "$next_svc"
 candidate_healthy=0
@@ -209,8 +270,13 @@ fi
 route_ok "$next" && db_unchanged || die 'Post-switch health check failed.'
 printf '%s %s\n' "$next" "$requested" > "$scratch/ACTIVE_RELEASE"
 printf '%s\n' "$requested" > "$scratch/DEPLOYED_SHA"
+if [[ "$mode" == reviewed ]]; then chown --reference=ACTIVE_RELEASE "$scratch/ACTIVE_RELEASE"; chown --reference=DEPLOYED_SHA "$scratch/DEPLOYED_SHA"; fi
 mv -f "$scratch/ACTIVE_RELEASE" ACTIVE_RELEASE
 mv -f "$scratch/DEPLOYED_SHA" DEPLOYED_SHA
 committed=1
 rm -f -- .app-deploy-pending
-printf 'Blue-green release %s: %s -> %s, DB unchanged.\n' "$requested" "$active" "$next"
+if [[ "$mode" == reviewed ]]; then
+    printf 'Reviewed RLS migration release %s: %s -> %s, DB container unchanged.\n' "$requested" "$active" "$next"
+else
+    printf 'Blue-green release %s: %s -> %s, DB unchanged.\n' "$requested" "$active" "$next"
+fi

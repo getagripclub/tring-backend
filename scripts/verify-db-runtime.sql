@@ -11,9 +11,30 @@ BEGIN
     IF NOT EXISTS (
         SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relname = 'dday'
-        AND c.relowner = 'tring_migration'::regrole
+        AND c.relowner = 'tring_migration'::regrole AND c.relrowsecurity AND NOT c.relforcerowsecurity
     ) THEN
         RAISE EXCEPTION 'Migration role must own schedule table';
+    END IF;
+    IF NOT has_table_privilege(current_user, 'public.app_user', 'DELETE') OR
+       has_table_privilege(current_user, 'public.app_user', 'UPDATE') OR
+       NOT has_column_privilege(current_user, 'public.app_user', 'email', 'UPDATE') OR
+       NOT has_column_privilege(current_user, 'public.app_user', 'nickname', 'UPDATE') OR
+       has_column_privilege(current_user, 'public.app_user', 'id', 'UPDATE') OR
+       has_column_privilege(current_user, 'public.app_user', 'created_at', 'UPDATE') THEN
+        RAISE EXCEPTION 'Unexpected account withdrawal privileges';
+    END IF;
+    IF NOT EXISTS (
+        SELECT FROM pg_class WHERE oid='public.app_user'::regclass
+        AND relowner='tring_migration'::regrole AND relrowsecurity AND NOT relforcerowsecurity
+    ) OR (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='app_user') <> 4 OR
+       NOT EXISTS (
+           SELECT FROM pg_policies
+           WHERE schemaname='public' AND tablename='app_user' AND policyname='app_user_owner_delete'
+             AND roles=ARRAY['tring_app']::name[] AND cmd='DELETE'
+             AND qual=$predicate$(id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)$predicate$
+             AND with_check IS NULL
+       ) THEN
+        RAISE EXCEPTION 'Unexpected account withdrawal RLS';
     END IF;
     FOREACH forbidden IN ARRAY ARRAY[
         'CREATE TABLE public.forbidden (id integer)',
@@ -21,10 +42,16 @@ BEGIN
         'ALTER TABLE public.dday ADD COLUMN forbidden text',
         'DROP TABLE public.dday',
         'TRUNCATE public.dday',
+        'TRUNCATE public.app_user',
+        'UPDATE public.app_user SET id=id',
+        'UPDATE public.app_user SET created_at=created_at',
+        'ALTER TABLE public.app_user DISABLE ROW LEVEL SECURITY',
         'DELETE FROM public.flyway_schema_history',
         'UPDATE public.login_log SET logged_in_at = now()',
         'DELETE FROM public.login_log',
         'DELETE FROM public.device',
+        'DELETE FROM public.social_account',
+        'DELETE FROM public.login_session',
         'DELETE FROM public.account_device',
         'SELECT public.cleanup_inactive_devices()',
         'DELETE FROM public.admin_alert',
@@ -45,12 +72,30 @@ BEGIN
 END $$;
 
 INSERT INTO public.app_user (id, email, nickname, created_at)
-VALUES ('00000000-0000-0000-0000-000000000001', NULL, NULL, now());
+VALUES ('00000000-0000-0000-0000-000000000001', NULL, NULL, now()),
+       ('00000000-0000-0000-0000-000000000099', NULL, NULL, now());
+-- Existing auth pre-context lookup, row locking, profile update and signup remain legal.
+SELECT id FROM public.app_user WHERE id='00000000-0000-0000-0000-000000000001' FOR NO KEY UPDATE;
+UPDATE public.app_user SET nickname='updated fixture' WHERE id='00000000-0000-0000-0000-000000000001';
+DO $$
+DECLARE affected INTEGER;
+BEGIN
+    DELETE FROM public.app_user;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN RAISE EXCEPTION 'Missing-context account DELETE must affect zero rows'; END IF;
+    BEGIN
+        PERFORM set_config('app.user_id','invalid',true);
+        DELETE FROM public.app_user;
+        RAISE EXCEPTION 'Invalid UUID context unexpectedly accepted';
+    EXCEPTION WHEN invalid_text_representation THEN NULL;
+    END;
+END $$;
+SELECT set_config('app.user_id','00000000-0000-0000-0000-000000000001',true);
 INSERT INTO public.dday (id, user_id, name, name_format, target_date, created_at, updated_at)
 VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','synthetic fixture',0, current_date, now(), now());
 UPDATE public.dday SET name = 'updated fixture' WHERE id = '00000000-0000-0000-0000-000000000002';
 DO $$ BEGIN
-    IF (SELECT name FROM public.dday WHERE id = '00000000-0000-0000-0000-000000000002') <> 'updated fixture' THEN
+    IF (SELECT name FROM public.dday WHERE id = '00000000-0000-0000-0000-000000000002') IS DISTINCT FROM 'updated fixture' THEN
         RAISE EXCEPTION 'Runtime CRUD failed';
     END IF;
 END $$;
@@ -76,6 +121,25 @@ UPDATE public.account_device SET last_login_at = now() WHERE device_id = '000000
 DO $$ BEGIN
     IF (SELECT count(*) FROM public.login_log WHERE id = '00000000-0000-0000-0000-000000000007') <> 1 THEN
         RAISE EXCEPTION 'Runtime login history write failed';
+    END IF;
+END $$;
+-- The DELETE policy permits only the authenticated parent row, including an omitted WHERE.
+INSERT INTO public.dday (id,user_id,name,name_format,target_date,created_at,updated_at)
+VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','cascade fixture',0,current_date,now(),now());
+DO $$
+DECLARE affected INTEGER;
+BEGIN
+    DELETE FROM public.app_user WHERE id='00000000-0000-0000-0000-000000000099';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN RAISE EXCEPTION 'Foreign account unexpectedly deleted'; END IF;
+    DELETE FROM public.app_user;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 1 OR
+       EXISTS (SELECT FROM public.app_user WHERE id='00000000-0000-0000-0000-000000000001') OR
+       EXISTS (SELECT FROM public.dday WHERE id='00000000-0000-0000-0000-000000000002') OR
+       EXISTS (SELECT FROM public.login_log WHERE id='00000000-0000-0000-0000-000000000007') OR
+       NOT EXISTS (SELECT FROM public.app_user WHERE id='00000000-0000-0000-0000-000000000099') THEN
+        RAISE EXCEPTION 'Scoped account withdrawal cascade failed';
     END IF;
 END $$;
 ROLLBACK;

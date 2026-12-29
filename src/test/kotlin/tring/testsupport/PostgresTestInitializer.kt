@@ -6,6 +6,7 @@ import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.test.context.support.TestPropertySourceUtils
+import java.sql.DriverManager
 import java.util.UUID
 
 internal object TestPostgres {
@@ -18,12 +19,41 @@ internal object TestPostgres {
     val password: String
         get() = requireNotNull(System.getenv("TRING_TEST_DB_PASSWORD"))
 
+    // The policy and function migrations target the production role name. The disposable
+    // test server is initialized by a separate administrator, as production is.
+    @Synchronized
+    fun prepareRuntimeRole() {
+        DriverManager.getConnection(url, user, password).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'tring_app') THEN
+                            CREATE ROLE tring_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
+                        END IF;
+                    END $$;
+                    """.trimIndent(),
+                )
+                statement
+                    .executeQuery(
+                        """
+                        SELECT NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication OR rolinherit)
+                            AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid)
+                        FROM pg_roles WHERE rolname='tring_app'
+                        """.trimIndent(),
+                    ).use { rows -> check(rows.next() && rows.getBoolean(1)) { "Unexpected disposable runtime role" } }
+            }
+        }
+    }
+
     fun schema(): String = "test_" + UUID.randomUUID().toString().replace("-", "")
 }
 
 class PostgresTestInitializer : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
         // This fixture owns its disposable schema. Production uses a validate-only strategy.
+        TestPostgres.prepareRuntimeRole()
         val migration = RootBeanDefinition(FlywayMigrationStrategy::class.java)
         migration.setInstanceSupplier { FlywayMigrationStrategy { it.migrate() } }
         migration.isPrimary = true

@@ -33,7 +33,9 @@ with (root/"calls.log").open("a") as f: f.write(name+" "+" ".join(args)+"\n")
 def done(code=0):
     tmp=state.with_name(f"state.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(d)); os.replace(tmp,state); sys.exit(code)
-if name in ("sleep","flock"): done()
+if name in ("sleep","flock","chown"): done()
+if name=="id": print(0); done()
+if name=="stat": print("0" if "%u" in args else "600"); done()
 if name=="date": print("1200" if "+%H%M" in args else "2026"); done()
 if name=="curl":
     url=args[-1]
@@ -55,7 +57,7 @@ if args[0]=="compose":
     slot={"app":"blue","app-green":"green"}.get(args[-1])
     if "ps" in args:
         if args[-1]=="db": print("d"*64)
-        elif d[slot+"_running"]: print(("a" if slot=="blue" else "b")*64)
+        elif d[slot+"_running"] or "--all" in args: print(("a" if slot=="blue" else "b")*64)
     elif "up" in args:
         slot_service=args[-1]
         config=(root/"compose.yaml").read_text()
@@ -70,7 +72,9 @@ if args[0]=="inspect":
     else:
         slot="blue" if args[-1]=="a"*64 else "green"
         unhealthy=scenario=="candidate-fail" and d[slot+"_image"]=="new"
-        print(("unhealthy" if unhealthy else "healthy")+" sha256:"+d[slot+"_image"])
+        if args[-2]=="{{.Image}}":
+            print("sha256:"+("new" if scenario=="standby-not-current" else d[slot+"_image"]))
+        else:print(("unhealthy" if unhealthy else "healthy")+" sha256:"+d[slot+"_image"])
     done()
 if args[0]=="port": done()
 if args[:2]==["image","inspect"]:
@@ -96,7 +100,7 @@ class BlueGreenTest(unittest.TestCase):
     def run_case(self, scenario, initial="blue", mode="--apply"):
         with tempfile.TemporaryDirectory() as path:
             root=pathlib.Path(path); mocked=root/"bin"; mocked.mkdir()
-            for name in ("docker","git","curl","sleep","flock","date"):
+            for name in ("docker","git","curl","sleep","flock","date","chown","id","stat"):
                 f=mocked/name; f.write_text(FAKE); f.chmod(0o755)
             router=root/"router"; router.mkdir()
             template=SCRIPT.with_name("tring-router.conf.template")
@@ -108,7 +112,24 @@ class BlueGreenTest(unittest.TestCase):
             (root/"state.json").write_text(json.dumps(dict(route=initial,blue_running=initial=="blue",green_running=initial=="green",blue_image="old",green_image="old")))
             env=dict(os.environ,TEST_ROOT=path,SCENARIO=scenario,TRING_DEPLOY_ROUTER_DIR=str(router),TRING_DEPLOY_PUBLIC_BASE="https://public.test/dday",TRING_DEPLOY_ROUTER_TEMPLATE=str(template))
             env["PATH"]=f"{mocked}:{env['PATH']}"
-            cmd=["bash",str(SCRIPT),mode]+([NEW] if mode=="--apply" else [])
+            script=SCRIPT
+            if mode=="--apply-reviewed-rls":
+                # Redirect fixed reviewed-installation paths only in a disposable script copy.
+                config=root/"host.conf"
+                config.write_text(f"TRING_DEPLOY_RELEASE_DIR={root}\nTRING_DEPLOY_MIGRATION_ENV={root}/migration.env\nTRING_DEPLOY_BACKUP_DIR={root}/backup\nTRING_DEPLOY_BACKUP_KEY_DIR={root}/keys\n")
+                (root/"pg-admin.env").touch()
+                approved=root/"approved";approved.mkdir()
+                validator=root/"validator.py"
+                validator.write_text("import os,sys; sys.exit(1 if os.environ['SCENARIO'] in ('approval-refused','standby-not-current') else 0)\n")
+                helper=root/"helper"
+                helper.write_text('#!/usr/bin/env bash\necho "$1 $2 $3" > .app-deploy-pending\necho migration-helper >> calls.log\n[[ $SCENARIO != migration-fail ]]\n')
+                helper.chmod(0o755)
+                script=root/"reviewed.sh"
+                script.write_text(SCRIPT.read_text().replace("/etc/tring-deploy.conf",str(config))
+                    .replace("/etc/tring-deploy-approved",str(approved))
+                    .replace("/usr/local/libexec/tring-validate-reviewed-rls-plan",str(validator))
+                    .replace("/usr/local/libexec/tring-reviewed-rls-migration",str(helper)))
+            cmd=["bash",str(script),mode]+([NEW] if mode in ("--apply","--apply-reviewed-rls") else [])
             r=subprocess.run(cmd,cwd=path,env=env,text=True,capture_output=True,timeout=30)
             return r,json.loads((root/"state.json").read_text()),(root/"ACTIVE_RELEASE").read_text().strip(),(root/"calls.log").read_text(),(root/".app-deploy-pending").exists(),(root/"compose.yaml").read_text()
 
@@ -161,6 +182,27 @@ class BlueGreenTest(unittest.TestCase):
         self.assertTrue(d["blue_running"]); self.assertTrue(d["green_running"])
         self.assertEqual(d["route"],"green"); self.assertNotIn("stop -t 30 app\n",log)
         self.assertFalse(pending)
+
+    def test_reviewed_refuses_invalid_approval_or_old_standby_before_build(self):
+        for scenario in ("approval-refused","standby-not-current"):
+            r,d,marker,log,pending,config=self.run_case(scenario,mode="--apply-reviewed-rls")
+            self.assertNotEqual(r.returncode,0,r.stderr)
+            self.assertNotIn("docker build",log);self.assertNotIn("migration-helper",log)
+            self.assertEqual(d["route"],"blue");self.assertFalse(pending)
+
+    def test_reviewed_success_routes_after_migration(self):
+        r,d,marker,log,pending,config=self.run_case("ok",mode="--apply-reviewed-rls")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(d["route"],"green");self.assertEqual(marker,"green "+NEW)
+        self.assertLess(log.index("migration-helper"),log.index("up -d --no-deps --no-build app-green"))
+        self.assertFalse(pending)
+
+    def test_reviewed_failure_preserves_pending_and_old_route(self):
+        for scenario in ("migration-fail","candidate-fail","post-switch"):
+            r,d,marker,log,pending,config=self.run_case(scenario,mode="--apply-reviewed-rls")
+            self.assertNotEqual(r.returncode,0,r.stderr)
+            self.assertIn("migration-helper",log);self.assertTrue(pending)
+            self.assertEqual(d["route"],"blue");self.assertTrue(d["blue_running"])
 
     def test_schema_or_superseded_never_builds_or_switches(self):
         for scenario in ("schema","superseded"):
