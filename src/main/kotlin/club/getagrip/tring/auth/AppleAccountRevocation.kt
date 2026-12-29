@@ -15,6 +15,11 @@ class AppleAccountRevocation(
     private val http: RestClient,
     private val properties: OAuthProperties,
     private val identities: IdTokenVerifier,
+    private val credentials: AppleRevocationCredentials =
+        AppleRevocationCredentials(
+            properties.appleRevocationClientId,
+            properties.appleRevocationClientSecret,
+        ),
 ) {
     private val mapper = JsonMapper.builder().build()
 
@@ -22,8 +27,8 @@ class AppleAccountRevocation(
         subject: String,
         code: String,
     ) {
-        val clientId = properties.appleRevocationClientId.trim()
-        val secret = properties.appleRevocationClientSecret.trim()
+        val clientId = credentials.clientId.trim()
+        val secret = credentials.clientSecret.trim()
         if (clientId !in properties.clientIds(OAuthProvider.APPLE) || secret.isBlank()) {
             throw AppleRevocationUnavailableException()
         }

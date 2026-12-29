@@ -4,6 +4,7 @@ import club.getagrip.tring.time.StorageClock
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import java.net.http.HttpClient
@@ -31,10 +32,16 @@ class OAuthConfig {
     fun appleAccountRevocation(
         clock: StorageClock,
         properties: OAuthProperties,
+        environment: Environment,
     ): AppleAccountRevocation {
         val http = oauthRestClient()
         val utc = clock.asClock()
-        return AppleAccountRevocation(http, properties, IdTokenVerifier(HttpJwksKeySource(http, utc), utc))
+        return AppleAccountRevocation(
+            http,
+            properties,
+            IdTokenVerifier(HttpJwksKeySource(http, utc), utc),
+            AppleRevocationCredentials.resolve(environment, properties),
+        )
     }
 
     private fun oauthRestClient(): RestClient {
