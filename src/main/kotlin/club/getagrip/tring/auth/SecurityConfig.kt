@@ -122,14 +122,14 @@ private class AccessTokenFilter(
     ) {
         val bearer = bearerToken(request.getHeader("Authorization"))
         if (bearer != null) {
-            val userId = authService.authenticate(bearer)
-            if (userId != null) {
+            val identity = authService.authenticateIdentity(bearer)
+            if (identity != null) {
                 val authentication =
                     UsernamePasswordAuthenticationToken(
-                        userId,
+                        identity.userId,
                         null,
                         listOf(SimpleGrantedAuthority("ROLE_USER")),
-                    )
+                    ).also { it.details = identity.sessionId }
                 val context = SecurityContextHolder.createEmptyContext()
                 context.authentication = authentication
                 SecurityContextHolder.setContext(context)

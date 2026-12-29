@@ -15,6 +15,7 @@ class AuthRedactionTest {
         val values =
             listOf(
                 OAuthLoginRequest(marker, marker, marker),
+                AccountDeletionRequest(marker, marker, marker, marker),
                 RefreshTokenRequest(marker),
                 user,
                 credentials,

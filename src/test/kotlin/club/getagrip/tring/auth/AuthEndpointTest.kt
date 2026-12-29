@@ -41,6 +41,9 @@ class AuthEndpointTest(
     @MockitoBean
     lateinit var alerts: DiscordErrorAlerts
 
+    @MockitoBean
+    lateinit var appleRevocation: AppleAccountRevocation
+
     private val http: AuthHttp by lazy { AuthHttp(port) }
     private val mapper = JsonMapper.builder().build()
 
@@ -93,6 +96,188 @@ class AuthEndpointTest(
         assertThat(profile.path("nickname").asString()).isEqualTo("Ada")
         assertThat(profile.path("id").asString()).isEqualTo(session.path("user").path("id").asString())
         assertThat(userColumns()).doesNotContain("password_hash").contains("nickname", "email")
+    }
+
+    @Test
+    fun `withdrawal purges owned rows and all sessions but preserves another account on the same device`() {
+        val subject = UUID.randomUUID().toString()
+        val otherSubject = UUID.randomUUID().toString()
+        val installation = UUID.randomUUID()
+
+        fun login(id: String): Session =
+            open(
+                http.post(
+                    "/auth/oauth/google",
+                    oauthLoginJson(id).dropLast(1) + """, "device":{"installationId":"$installation","platform":"WEB"}}""",
+                ),
+            )
+        val first = login(subject)
+        val second = login(subject)
+        val other = login(otherSubject)
+        val reauth = """{"provider":"google","token":"$subject"}"""
+        val foreign = """{"provider":"google","token":"$otherSubject"}"""
+        assertThat(http.deleteJson("/users/me", reauth).status).isEqualTo(401)
+        assertThat(http.deleteJson("/users/me", foreign, first.access).status).isEqualTo(401)
+        assertThat(http.post("/ddays", """{"name":"private","date":"2027-01-01"}""", first.access).status).isEqualTo(201)
+        assertThat(http.post("/ddays", """{"name":"other","date":"2027-01-01"}""", other.access).status).isEqualTo(201)
+        assertThat(http.deleteJson("/users/me", reauth, first.access).status).isEqualTo(204)
+        for (table in listOf("app_user", "social_account", "dday", "login_session", "login_log", "account_device", "refresh_token")) {
+            assertThat(count(table)).describedAs(table).isEqualTo(1)
+        }
+        assertThat(count("device")).isEqualTo(1)
+        for (deleted in listOf(first, second)) {
+            assertThat(http.get("/users/me", deleted.access).status).isEqualTo(401)
+            assertThat(http.get("/ddays", deleted.access).status).isEqualTo(401)
+            assertThat(http.post("/auth/refresh", token(deleted.refresh)).status).isEqualTo(401)
+        }
+        assertThat(http.deleteJson("/users/me", reauth, first.access).status).isEqualTo(401)
+        assertThat(http.get("/users/me", other.access).status).isEqualTo(200)
+        assertThat(http.get("/ddays", other.access).body).contains("other")
+        val recreated = login(subject)
+        assertThat(recreated.userId).isNotEqualTo(first.userId)
+        assertThat(http.get("/ddays", recreated.access).body).doesNotContain("private")
+        assertThat(count("dday")).isEqualTo(1)
+    }
+
+    @Test
+    fun `Apple requires an authorization code and preserves the account on revocation failure`() {
+        val subject = UUID.randomUUID().toString()
+        val session = session(provider = "apple", subject = subject)
+        val withoutCode = """{"provider":"apple","token":"$subject"}"""
+        val withCode = """{"provider":"apple","token":"$subject","appleAuthorizationCode":"fresh-code"}"""
+        assertThat(http.deleteJson("/users/me", withoutCode, session.access).status).isEqualTo(400)
+        org.mockito.Mockito
+            .doThrow(AppleRevocationUnavailableException())
+            .`when`(appleRevocation)
+            .revoke(subject, "fresh-code")
+        assertThat(http.deleteJson("/users/me", withCode, session.access).status).isEqualTo(503)
+        assertThat(http.get("/users/me", session.access).status).isEqualTo(200)
+        org.mockito.Mockito
+            .doNothing()
+            .`when`(appleRevocation)
+            .revoke(subject, "fresh-code")
+        assertThat(http.deleteJson("/users/me", withCode, session.access).status).isEqualTo(204)
+        assertThat(http.get("/users/me", session.access).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `concurrent refresh and withdrawal never leave usable credentials`() {
+        val subject = UUID.randomUUID().toString()
+        val first = session(subject = subject)
+        val second = session(subject = subject)
+        val reauth = """{"provider":"google","token":"$subject"}"""
+        val barrier = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { executor ->
+            val refresh =
+                executor.submit<HttpResult> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    http.post("/auth/refresh", token(second.refresh))
+                }
+            val deletion =
+                executor.submit<HttpResult> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    http.deleteJson("/users/me", reauth, first.access)
+                }
+            assertThat(deletion.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
+            val result = refresh.get(15, TimeUnit.SECONDS)
+            assertThat(result.status).isIn(200, 401)
+            if (result.status == 200) {
+                val rotated = open(result)
+                assertThat(http.get("/users/me", rotated.access).status).isEqualTo(401)
+                assertThat(http.post("/auth/refresh", token(rotated.refresh)).status).isEqualTo(401)
+            }
+        }
+        assertThat(count("app_user")).isZero()
+        assertThat(count("refresh_token")).isZero()
+        assertThat(count("login_session")).isZero()
+    }
+
+    @Test
+    fun `failed database deletion rolls back owned data`() {
+        val subject = UUID.randomUUID().toString()
+        val session = session(subject = subject)
+        jdbc
+            .sql(
+                "CREATE FUNCTION reject_account_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic failure'; END; $$",
+            ).update()
+        jdbc
+            .sql(
+                "CREATE TRIGGER reject_account_delete AFTER DELETE ON app_user FOR EACH ROW EXECUTE FUNCTION reject_account_delete()",
+            ).update()
+        try {
+            val result = http.deleteJson("/users/me", """{"provider":"google","token":"$subject"}""", session.access)
+            assertThat(result.status).isEqualTo(500)
+            assertThat(result.body).doesNotContain("synthetic failure")
+            assertThat(count("app_user")).isEqualTo(1)
+            assertThat(count("social_account")).isEqualTo(1)
+            assertThat(count("login_session")).isEqualTo(1)
+            assertThat(count("login_log")).isEqualTo(1)
+            assertThat(count("refresh_token")).isEqualTo(1)
+            assertThat(http.get("/users/me", session.access).status).isEqualTo(200)
+        } finally {
+            jdbc.sql("DROP TRIGGER reject_account_delete ON app_user").update()
+            jdbc.sql("DROP FUNCTION reject_account_delete()").update()
+        }
+    }
+
+    @Test
+    fun `concurrent logout of another session and withdrawal do not retain account data`() {
+        val subject = UUID.randomUUID().toString()
+        val first = session(subject = subject)
+        val second = session(subject = subject)
+        val reauth = """{"provider":"google","token":"$subject"}"""
+        val barrier = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { executor ->
+            val logout =
+                executor.submit<HttpResult> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    http.post("/auth/logout", token(second.refresh))
+                }
+            val deletion =
+                executor.submit<HttpResult> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    http.deleteJson("/users/me", reauth, first.access)
+                }
+            assertThat(deletion.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
+            assertThat(logout.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
+        }
+        assertThat(count("app_user")).isZero()
+        assertThat(count("login_session")).isZero()
+    }
+
+    @Test
+    fun `concurrent social login cannot restore the deleted account or old data`() {
+        val subject = UUID.randomUUID().toString()
+        val first = session(subject = subject)
+        assertThat(http.post("/ddays", """{"name":"old schedule","date":"2027-01-01"}""", first.access).status).isEqualTo(201)
+        val reauth = """{"provider":"google","token":"$subject"}"""
+        val barrier = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { executor ->
+            val login =
+                executor.submit<HttpResult> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    http.post("/auth/oauth/google", oauthLoginJson(subject))
+                }
+            val deletion =
+                executor.submit<HttpResult> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    http.deleteJson("/users/me", reauth, first.access)
+                }
+            assertThat(deletion.get(15, TimeUnit.SECONDS).status).isEqualTo(204)
+            val result = login.get(15, TimeUnit.SECONDS)
+            assertThat(result.status).isIn(200, 401)
+            if (result.status == 200) {
+                val candidate = open(result)
+                if (candidate.userId == first.userId) {
+                    assertThat(http.get("/users/me", candidate.access).status).isEqualTo(401)
+                } else {
+                    assertThat(http.get("/users/me", candidate.access).status).isEqualTo(200)
+                    assertThat(http.get("/ddays", candidate.access).body).doesNotContain("old schedule")
+                }
+            }
+        }
+        assertThat(count("dday")).isZero()
+        assertThat(http.get("/users/me", first.access).status).isEqualTo(401)
     }
 
     @Test

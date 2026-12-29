@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -91,4 +92,27 @@ class UserController(
     @Operation(summary = "Get the signed-in user")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun me(): UserResponse = authService.currentUser()
+
+    @DeleteMapping("/users/me")
+    @Operation(
+        summary = "Permanently delete the signed-in user's account",
+        description =
+            "Reauthenticate with the same social account. Apple also requires a fresh authorization code. " +
+                "No recovery period; all account-owned data and sessions are removed. A subsequent signup creates a new account.",
+    )
+    @SecurityRequirement(name = BEARER_SCHEME)
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "204", description = "Account and owned data deleted."),
+            ApiResponse(responseCode = "400", description = "Invalid request or missing Apple authorization code."),
+            ApiResponse(responseCode = "401", description = "Session invalid, reauthentication failed, or previous deletion completed."),
+            ApiResponse(responseCode = "503", description = "Provider verification or revocation unavailable; account retained."),
+        ],
+    )
+    fun delete(
+        @Valid @RequestBody request: AccountDeletionRequest,
+    ): ResponseEntity<Void> {
+        authService.deleteCurrentUser(request)
+        return ResponseEntity.noContent().build()
+    }
 }

@@ -69,6 +69,12 @@ internal class AuthHttp(
         token: String? = null,
     ): HttpResult = exchange(HttpMethod.DELETE, path, null, token)
 
+    fun deleteJson(
+        path: String,
+        json: String,
+        token: String? = null,
+    ): HttpResult = exchange(HttpMethod.DELETE, path, json, token)
+
     private fun exchange(
         method: HttpMethod,
         path: String,

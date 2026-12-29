@@ -27,6 +27,16 @@ class OAuthConfig {
         )
     }
 
+    @Bean
+    fun appleAccountRevocation(
+        clock: StorageClock,
+        properties: OAuthProperties,
+    ): AppleAccountRevocation {
+        val http = oauthRestClient()
+        val utc = clock.asClock()
+        return AppleAccountRevocation(http, properties, IdTokenVerifier(HttpJwksKeySource(http, utc), utc))
+    }
+
     private fun oauthRestClient(): RestClient {
         val httpClient =
             HttpClient
