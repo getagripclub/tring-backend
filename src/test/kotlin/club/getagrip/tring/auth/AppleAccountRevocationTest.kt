@@ -55,6 +55,14 @@ class AppleAccountRevocationTest {
         server.verify()
     }
 
+    @Test
+    fun `missing optional revocation settings fail closed before any provider request`() {
+        val unconfigured = AppleAccountRevocation(builder.build(), properties, verifier, AppleRevocationCredentials("", ""))
+        assertThatThrownBy { unconfigured.revoke("owner", "authorization-code") }
+            .isInstanceOf(AppleRevocationUnavailableException::class.java)
+        server.verify()
+    }
+
     private fun exchange(subject: String) {
         server
             .expect(requestTo("https://appleid.apple.com/auth/token"))
