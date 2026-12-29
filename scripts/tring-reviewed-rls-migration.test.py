@@ -28,6 +28,8 @@ if name=="gpg":
     else:pathlib.Path(args[args.index("-o")+1]).write_bytes(sys.stdin.buffer.read())
     finish()
 if name=="docker":
+    if args[0]=="compose":print("a"*64);finish()
+    if args[0]=="exec" and "sh" in args:finish()
     if args[:2]==["image","inspect"]:print("sha256:"+"f"*64 if ".Id" in args[-2] else "2"*40);finish()
     if args[:2]==["network","inspect"]:print("d"*64);finish()
     if args[0]=="inspect":print(json.dumps(["db"]));finish()

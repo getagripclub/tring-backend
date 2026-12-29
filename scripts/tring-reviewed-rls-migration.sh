@@ -27,6 +27,14 @@ python3 /usr/local/libexec/tring-validate-reviewed-rls-plan "$approval_dir" "$cu
 [[ "$(docker image inspect --format '{{.Id}}' "$image")" == "$image_id" &&
    "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")" == "$requested" ]] ||
     die 'Candidate image ID/revision changed.'
+# Check only boolean presence of the active application's keyring and backfill flag.
+# Never print, copy to the migration process, or parse actual key bytes.
+active_service=app
+[[ "$active" == green ]] && active_service=app-green
+active_id=$(docker compose -p tring-pg --project-directory "$PWD" -f compose.yaml ps -q "$active_service")
+[[ "$active_id" =~ ^[0-9a-f]{12,64}$ ]] || die 'Active application container missing.'
+docker exec "$active_id" sh -c 'test -n "$TRING_DDAY_KEYRING" && test "${TRING_DDAY_BACKFILL_ENABLED:-false}" = false' ||
+    die 'Active keyring presence or disabled backfill could not be verified.'
 [[ -f "${TRING_DEPLOY_MIGRATION_ENV:?Missing migration config}" && ! -L "$TRING_DEPLOY_MIGRATION_ENV" ]] ||
     die 'Migration configuration missing.'
 [[ -d "${TRING_DEPLOY_BACKUP_DIR:?Missing backup directory}" &&
