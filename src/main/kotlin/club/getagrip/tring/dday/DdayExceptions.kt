@@ -74,3 +74,10 @@ internal class DdayDateRequiredException :
         "date is required",
         "DDAY_DATE_REQUIRED",
     )
+
+internal class InvalidDdayRecurrenceException :
+    ApiException(
+        HttpStatus.BAD_REQUEST,
+        "recurrence is invalid",
+        "INVALID_DDAY_RECURRENCE",
+    )

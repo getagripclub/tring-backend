@@ -1,5 +1,8 @@
 package club.getagrip.tring.dday
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonSetter
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Constraint
 import jakarta.validation.ConstraintValidator
@@ -20,6 +23,18 @@ data class DdayWriteRequest(
     @field:NotNull(message = "is required")
     val date: LocalDate? = null,
 ) {
+    // A missing rule preserves the old value, but an explicitly supplied null removes it.
+    @get:JsonIgnore
+    var recurrenceSpecified: Boolean = false
+        private set
+
+    @set:JsonSetter("recurrence")
+    var recurrence: DdayRecurrence? = null
+        set(value) {
+            field = value
+            recurrenceSpecified = true
+        }
+
     override fun toString(): String = "DdayWriteRequest([redacted])"
 }
 
@@ -37,6 +52,8 @@ data class DdayResponse(
     val days: Long,
     val createdAt: Instant,
     val updatedAt: Instant,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val recurrence: DdayRecurrence? = null,
 ) {
     override fun toString(): String = "DdayResponse([redacted])"
 }
@@ -52,6 +69,7 @@ internal fun StoredDday.toApiResponse(
         days = ChronoUnit.DAYS.between(today, date),
         createdAt = createdAt,
         updatedAt = updatedAt,
+        recurrence = recurrence,
     )
 
 data class DdayPageResponse(

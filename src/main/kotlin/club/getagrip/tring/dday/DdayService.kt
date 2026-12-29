@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @Service
@@ -39,6 +40,7 @@ class DdayService(
                 date = requireDate(request.date),
                 createdAt = now,
                 updatedAt = now,
+                recurrence = request.recurrence?.validated(),
             )
         try {
             ddays.insert(dday)
@@ -99,7 +101,26 @@ class DdayService(
     ): List<DdayResponse> {
         val userId = authenticatedScope.bind()
         val today = LocalDate.now(calendar)
-        return ddays.listOwnedBetween(userId, start, end).map { toResponse(it, today) }
+        return ddays
+            .listOwnedBetween(userId, start, end)
+            .flatMap { dday ->
+                val rule = dday.recurrence
+                if (rule == null) {
+                    listOf(toResponse(dday, today))
+                } else {
+                    val dates =
+                        generateSequence(start) { it.plusDays(1) }
+                            .takeWhile { it <= end }
+                            .filter { rule.occursOn(dday.date, it) }
+                            .toList()
+                    if (dates.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val original = toResponse(dday, today)
+                        dates.map { date -> original.copy(date = date, days = ChronoUnit.DAYS.between(today, date)) }
+                    }
+                }
+            }.sortedWith(compareBy({ it.date }, { it.createdAt }, { it.id.toString() }))
     }
 
     @Transactional(readOnly = true)
@@ -112,7 +133,7 @@ class DdayService(
         request: DdayWriteRequest,
     ): DdayResponse {
         val userId = authenticatedScope.bind()
-        val existing = ddays.findOwned(id, userId) ?: throw DdayNotFoundException()
+        val existing = ddays.findOwned(id, userId, lock = true) ?: throw DdayNotFoundException()
         val name = requireName(request.name)
         val updated =
             existing.copy(
@@ -120,8 +141,9 @@ class DdayService(
                 nameFormat = DdayNameCrypto.ENCRYPTED,
                 date = requireDate(request.date),
                 updatedAt = currentTime(),
+                recurrence = if (request.recurrenceSpecified) request.recurrence?.validated() else existing.recurrence,
             )
-        if (!ddays.update(updated)) {
+        if (!ddays.update(updated, request.recurrenceSpecified)) {
             throw DdayNotFoundException()
         }
         return updated.toApiResponse(LocalDate.now(calendar), name)

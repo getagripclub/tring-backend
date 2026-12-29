@@ -120,6 +120,39 @@ class DdayRlsContextTest(
     }
 
     @Test
+    fun `recurring schedules obey runtime RLS and do not expose another users occurrences`() {
+        val owner = login()
+        val other = login()
+        val body =
+            """{"name":"Recurring","date":"2027-01-01","recurrence":""" +
+                """{"frequency":"MONTHLY","dayOfMonth":1}}"""
+        val created = http.post("/ddays", body, owner.access)
+        assertThat(created.status).isEqualTo(201)
+        val id = mapper.readTree(created.body).path("id").asString()
+        val own = http.get("/schedules?year=2026&month=12", owner.access)
+        assertThat(own.status).isEqualTo(200)
+        assertThat(
+            mapper
+                .readTree(own.body)
+                .path("ddays")
+                .get(0)
+                .path("date")
+                .asString(),
+        ).isEqualTo("2026-12-01")
+        assertThat(mapper.readTree(http.get("/schedules?year=2026&month=12", other.access).body).path("ddays").size()).isZero()
+        assertThat(http.patch("/ddays/$id", EVENT, other.access).status).isEqualTo(404)
+        assertThat(http.patch("/ddays/$id", EVENT, owner.access).status).isEqualTo(200)
+        assertThat(
+            mapper
+                .readTree(http.get("/ddays/$id", owner.access).body)
+                .path("recurrence")
+                .path("frequency")
+                .asString(),
+        ).isEqualTo("MONTHLY")
+        assertThat(setting()).isEmpty()
+    }
+
+    @Test
     fun `same pooled connection cannot keep user scope after commit or rollback`() {
         val a = login()
         val b = login()

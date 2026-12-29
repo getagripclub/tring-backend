@@ -225,13 +225,24 @@ GET /ddays?sort=updatedAt,asc
 
 `content` uses the same item shape as the other D-Day responses. `totalPages` is 0 when the caller has no D-Days. A page past the end is empty and `hasNext` is false.
 
+### Recurring D-Days
+
+Existing `{name, date}` requests and responses remain valid. An optional `recurrence` object adds a rule to a series:
+
+- Weekly: `{"frequency":"WEEKLY","interval":2,"weekdays":["MONDAY","WEDNESDAY"]}`. Interval defaults to 1 and supports 1 or 2. Week parity uses the Monday of the original `date` week, in both directions.
+- Monthly: `{"frequency":"MONTHLY","dayOfMonth":31}` or `{"frequency":"MONTHLY","ordinal":-1,"weekday":"MONDAY"}`. Ordinals 1 through 5 mean the nth weekday; -1 means the last.
+- Yearly: `{"frequency":"YEARLY","month":2,"dayOfMonth":29}`. Nonexistent dates (including the 31st and leap day) are skipped.
+- Optional `startDate` and `endDate` are independent inclusive recurrence bounds. Omitted/null lower or upper bounds are unbounded; reversed bounds are invalid.
+
+POST creates the series. PUT/PATCH still accept the existing name/date form. Omission of `recurrence` preserves the stored rule, an object replaces it, and explicit `"recurrence":null` removes it. A nonrecurring response omits the property entirely. GET /ddays and GET /ddays/{id} return the original series (anchor date); GET /schedules expands matching rules only within the requested month. Rules are validated independently of the anchor date. The series date may be changed by an existing edit request; weekly parity then follows that new date. V15 only adds nullable columns and a partial index; production activation requires a separately reviewed migration. A previous binary may still read and edit single-date fields without erasing a rule, but does not expand recurring occurrences.
+
 ## Monthly schedule
 
 `GET /schedules?year=2026&month=12` returns the caller's D-Days and the stored special days for that month in one response. There is no paging. Send `Authorization: Bearer` with an access JWT. A missing or invalid token is `401`.
 
 `year` is required, from 1900 through 2100. `month` is required, from 1 through 12. A missing or invalid value is `400` with `{"error":"..."}`.
 
-D-Days are only the caller's rows whose `date` falls in the month, including the first and last day. They use the same item shape as one element of `GET /ddays` `content` and are sorted by date. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
+D-Days include single dates in the month and recurring occurrences within that month. They use the same item shape as one element of `GET /ddays` `content`; each occurrence repeats the series id, has its own occurrence `date` and derived `days`, and is sorted by date, creation time, then id. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
 
 ```json
 {

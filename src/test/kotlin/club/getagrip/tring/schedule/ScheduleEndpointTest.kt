@@ -18,6 +18,9 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ScheduleEndpointTest(
@@ -229,6 +232,181 @@ class ScheduleEndpointTest(
         val body = schedule(2026, 12, user.access)
         assertThat(names(body.path("ddays"))).containsExactly("Trip")
         assertThat(body.path("holidays").size()).isZero()
+    }
+
+    @Test
+    fun `weekly parity is anchored on Monday in both directions and boundaries are inclusive`() {
+        val owner = signIn()
+        val other = signIn()
+        val recurring =
+            """{"name":"Biweekly","date":"2024-02-14","recurrence":""" +
+                """{"frequency":"WEEKLY","interval":2,"weekdays":["MONDAY","WEDNESDAY"]}}"""
+        val result = http.post("/ddays", recurring, owner.access)
+        assertThat(result.status).isEqualTo(201)
+        assertThat(mapper.readTree(result.body).path("date").asString()).isEqualTo("2024-02-14")
+        assertThat(dates(schedule(2024, 1, owner.access).path("ddays")))
+            .containsExactly("2024-01-01", "2024-01-03", "2024-01-15", "2024-01-17", "2024-01-29", "2024-01-31")
+        assertThat(dates(schedule(2024, 2, owner.access).path("ddays")))
+            .containsExactly("2024-02-12", "2024-02-14", "2024-02-26", "2024-02-28")
+        assertThat(dates(schedule(2024, 3, owner.access).path("ddays")))
+            .containsExactly("2024-03-11", "2024-03-13", "2024-03-25", "2024-03-27")
+        assertThat(schedule(2024, 2, other.access).path("ddays").size()).isZero()
+
+        val id = mapper.readTree(result.body).path("id").asString()
+        val bounded =
+            """{"name":"Biweekly","date":"2024-02-14","recurrence":""" +
+                """{"frequency":"WEEKLY","interval":2,"weekdays":["MONDAY","WEDNESDAY"],"startDate":"2024-02-14","endDate":"2024-02-26"}}"""
+        assertThat(http.put("/ddays/$id", bounded, owner.access).status).isEqualTo(200)
+        assertThat(dates(schedule(2024, 2, owner.access).path("ddays"))).containsExactly("2024-02-14", "2024-02-26")
+        assertThat(schedule(2024, 1, owner.access).path("ddays").size()).isZero()
+        assertThat(schedule(2024, 3, owner.access).path("ddays").size()).isZero()
+    }
+
+    @Test
+    fun `monthly day and nth or last weekdays and yearly dates skip missing occurrences`() {
+        val owner = signIn()
+        val rules =
+            listOf(
+                """{"frequency":"MONTHLY","dayOfMonth":31}""",
+                """{"frequency":"MONTHLY","ordinal":5,"weekday":"THURSDAY"}""",
+                """{"frequency":"MONTHLY","ordinal":-1,"weekday":"MONDAY"}""",
+                """{"frequency":"YEARLY","month":2,"dayOfMonth":29}""",
+            )
+        for ((index, rule) in rules.withIndex()) {
+            assertThat(
+                http.post("/ddays", """{"name":"Rule$index","date":"2025-01-01","recurrence":$rule}""", owner.access).status,
+            ).isEqualTo(201)
+        }
+        val february = schedule(2024, 2, owner.access).path("ddays")
+        assertThat(dates(february)).containsExactly("2024-02-26", "2024-02-29", "2024-02-29")
+        assertThat(names(february)).containsExactlyInAnyOrder("Rule1", "Rule2", "Rule3")
+        val march = schedule(2024, 3, owner.access).path("ddays")
+        assertThat(dates(march)).containsExactly("2024-03-25", "2024-03-31")
+        val nonLeap = schedule(2025, 2, owner.access).path("ddays")
+        assertThat(names(nonLeap)).containsExactly("Rule2")
+    }
+
+    @Test
+    fun `omission preserves recurrence including concurrent legacy writes and explicit null removes it`() {
+        val owner = signIn()
+        val other = signIn()
+        val oldBody = """{"name":"Old","date":"2024-01-01"}"""
+        val created = http.post("/ddays", oldBody, owner.access)
+        assertThat(created.status).isEqualTo(201)
+        val item = mapper.readTree(created.body)
+        assertThat(item.has("recurrence")).isFalse()
+        val id = item.path("id").asString()
+        val series = """{"name":"Series","date":"2024-01-01","recurrence":{"frequency":"MONTHLY","dayOfMonth":1,"endDate":"2024-03-01"}}"""
+        assertThat(http.put("/ddays/$id", series, other.access).status).isEqualTo(404)
+
+        // The separate visibility feature is not in main yet. A synthetic independent column
+        // exercises its intended narrow SQL update alongside actual recurring and legacy HTTP writes.
+        jdbc.sql("ALTER TABLE dday ADD COLUMN visibility_probe BOOLEAN NOT NULL DEFAULT false").update()
+        val pool = Executors.newFixedThreadPool(3)
+        val ready = CountDownLatch(3)
+        val start = CountDownLatch(1)
+        try {
+            val updates =
+                listOf(series, oldBody).map { body ->
+                    pool.submit<HttpResult> {
+                        ready.countDown()
+                        check(start.await(10, TimeUnit.SECONDS))
+                        http.patch("/ddays/$id", body, owner.access)
+                    }
+                }
+            val visibility =
+                pool.submit<Int> {
+                    ready.countDown()
+                    check(start.await(10, TimeUnit.SECONDS))
+                    jdbc
+                        .sql("UPDATE dday SET visibility_probe = true WHERE id = :id")
+                        .param("id", UUID.fromString(id))
+                        .update()
+                }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue()
+            start.countDown()
+            updates.forEach { assertThat(it.get(15, TimeUnit.SECONDS).status).isEqualTo(200) }
+            assertThat(visibility.get(15, TimeUnit.SECONDS)).isEqualTo(1)
+            assertThat(
+                jdbc
+                    .sql("SELECT visibility_probe FROM dday WHERE id = :id")
+                    .param("id", UUID.fromString(id))
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
+        } finally {
+            pool.shutdownNow()
+            jdbc.sql("ALTER TABLE dday DROP COLUMN visibility_probe").update()
+        }
+        assertThat(
+            mapper
+                .readTree(http.get("/ddays/$id", owner.access).body)
+                .path("recurrence")
+                .path("frequency")
+                .asString(),
+        ).isEqualTo("MONTHLY")
+        assertThat(dates(schedule(2023, 12, owner.access).path("ddays"))).containsExactly("2023-12-01")
+        assertThat(schedule(2024, 4, owner.access).path("ddays").size()).isZero()
+
+        // The previous binary updates only the original columns, so its write cannot erase the rule.
+        jdbc
+            .sql("UPDATE dday SET target_date = DATE '2024-01-02' WHERE id = :id")
+            .param("id", UUID.fromString(id))
+            .update()
+        assertThat(dates(schedule(2024, 2, owner.access).path("ddays"))).containsExactly("2024-02-01")
+        val removed = http.patch("/ddays/$id", """{"name":"Single","date":"2024-01-01","recurrence":null}""", owner.access)
+        assertThat(removed.status).isEqualTo(200)
+        assertThat(mapper.readTree(removed.body).has("recurrence")).isFalse()
+        assertThat(schedule(2024, 2, owner.access).path("ddays").size()).isZero()
+    }
+
+    @Test
+    fun `invalid recurrence families bounds and fields are rejected`() {
+        val owner = signIn()
+        val invalid =
+            listOf(
+                """{}""",
+                """{"frequency":"DAILY"}""",
+                """{"frequency":0,"weekdays":["MONDAY"]}""",
+                """{"frequency":"WEEKLY","weekdays":[1]}""",
+                """{"frequency":"WEEKLY","weekdays":["MONDAY"],"interval":"2"}""",
+                """{"frequency":"MONTHLY","dayOfMonth":1.5}""",
+                """{"frequency":"WEEKLY","weekdays":[]}""",
+                """{"frequency":"WEEKLY","weekdays":["MONDAY"],"interval":3}""",
+                """{"frequency":"WEEKLY","weekdays":[null]}""",
+                """{"frequency":"WEEKLY","weekdays":["FUNDAY"]}""",
+                """{"frequency":"MONTHLY","dayOfMonth":32}""",
+                """{"frequency":"MONTHLY","ordinal":0,"weekday":"MONDAY"}""",
+                """{"frequency":"MONTHLY","dayOfMonth":1,"ordinal":1,"weekday":"MONDAY"}""",
+                """{"frequency":"YEARLY","month":2,"dayOfMonth":30}""",
+                """{"frequency":"YEARLY","month":13,"dayOfMonth":1}""",
+                """{"frequency":"MONTHLY","dayOfMonth":1,"startDate":"2024-02-01","endDate":"2024-01-01"}""",
+                """{"frequency":"MONTHLY","dayOfMonth":1,"startDate":"bad"}""",
+                """{"frequency":"MONTHLY","dayOfMonth":1,"startDate":"+999999999-01-01"}""",
+                """{"frequency":"MONTHLY","dayOfMonth":1,"unexpected":true}""",
+            )
+        invalid.forEach { rule ->
+            val result = http.post("/ddays", """{"name":"Bad","date":"2024-01-01","recurrence":$rule}""", owner.access)
+            assertThat(result.status).describedAs(rule).isEqualTo(400)
+        }
+        assertThat(schedule(2024, 1, owner.access).path("ddays").size()).isZero()
+    }
+
+    @Test
+    fun `lower bound is independent and out of month candidates never reach decryption`() {
+        val owner = signIn()
+        val body =
+            """{"name":"Future","date":"2025-01-01","recurrence":""" +
+                """{"frequency":"MONTHLY","dayOfMonth":1,"startDate":"2024-02-01"}}"""
+        val created = http.post("/ddays", body, owner.access)
+        assertThat(created.status).isEqualTo(201)
+        assertThat(schedule(2024, 1, owner.access).path("ddays").size()).isZero()
+        assertThat(dates(schedule(2024, 2, owner.access).path("ddays"))).containsExactly("2024-02-01")
+        assertThat(dates(schedule(2029, 8, owner.access).path("ddays"))).containsExactly("2029-08-01")
+        val id = UUID.fromString(mapper.readTree(created.body).path("id").asString())
+        // Deliberately malformed ciphertext proves nonoverlapping rows are filtered in SQL, not fetched and decrypted.
+        jdbc.sql("UPDATE dday SET name = 'invalid' WHERE id = :id").param("id", id).update()
+        assertThat(schedule(2024, 1, owner.access).path("ddays").size()).isZero()
     }
 
     private fun schedule(
