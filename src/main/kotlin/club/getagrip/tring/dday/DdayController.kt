@@ -80,11 +80,14 @@ class DdayController(
         )
         @RequestParam(name = "visibility", required = false)
         visibility: String?,
+        @Parameter(description = "Optional owned tag ID; filters before counting, sorting, and pagination.")
+        @RequestParam(name = "tagId", required = false)
+        tagId: UUID?,
         request: WebRequest,
     ): DdayPageResponse {
         // List<String> would split "date,asc" on the comma. Raw values keep field and direction together.
         val sort = request.getParameterValues("sort")?.toList()
-        return ddays.list(page, size, sort, visibility ?: "visible")
+        return ddays.list(page, size, sort, visibility ?: "visible", tagId)
     }
 
     @GetMapping("/{id}")

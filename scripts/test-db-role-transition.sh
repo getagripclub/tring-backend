@@ -67,6 +67,8 @@ INSERT INTO refresh_token (id,user_id,token_hash,family_id,expires_at,created_at
 INSERT INTO dday (id,user_id,name,name_format,target_date,created_at,updated_at)
 VALUES ('33333333-3333-4333-8333-333333333333','11111111-1111-4111-8111-111111111111','legacy fixture',0,'2028-01-01',now(),now());
 ALTER TABLE dday OWNER TO tring;
+ALTER TABLE dday_tag OWNER TO tring;
+ALTER TABLE dday_tag_assignment OWNER TO tring;
 ALTER TABLE app_user OWNER TO tring;
 ALTER TABLE social_account OWNER TO tring;
 ALTER TABLE refresh_token OWNER TO tring;

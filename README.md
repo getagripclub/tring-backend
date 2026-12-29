@@ -390,3 +390,7 @@ The existing mobile main branch calls `GET /users/me`; that route remains availa
 
 
 Apple revocation configuration is optional and resolved in application code from the existing process environment. Explicit Spring properties `tring.auth.oauth.apple-revocation-client-id` / `tring.auth.oauth.apple-revocation-client-secret` take precedence over the short environment aliases. Production slots already consume `app.env` as an environment file, so no Compose or schema change is required for the optional settings; do not commit secrets. Local Compose does not forward arbitrary host environment variables, so when testing Apple revocation use a private, untracked Compose override that maps the two environment names into the app service, or set the Spring properties on a directly launched app. Without both values, Apple withdrawal returns 503 before contacting Apple; other providers remain unaffected. Existing Apple login configuration is unchanged.
+
+## D-Day tags
+
+Authenticated users can manage encrypted tag names and RGB colors, assign tags to D-Days, and filter the paginated list by tag ID. See [D-Day tag API](docs/dday-tags.md).

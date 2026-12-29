@@ -422,6 +422,119 @@ class DdayRlsContextTest(
         }
     }
 
+    @Test
+    fun `tags and assignments preserve ownership with runtime RLS grants and composite FKs`() {
+        val owner = login()
+        val other = login()
+        val ownDday = create(owner)
+        val otherDday = create(other)
+        val ownTag = createTag(owner, "personal")
+        val otherTag = createTag(other, "personal")
+        assertThat(http.get("/dday-tags", owner.access).body).contains(ownTag.toString()).doesNotContain(otherTag.toString())
+        assertThat(http.get("/dday-tags").status).isEqualTo(401)
+        assertThat(http.get("/ddays/$ownDday/tags", other.access).status).isEqualTo(404)
+        assertThat(http.patch("/dday-tags/$ownTag", """{"color":"#000000"}""", other.access).status).isEqualTo(404)
+        assertThat(http.delete("/dday-tags/$ownTag", other.access).status).isEqualTo(404)
+        assertThat(http.put("/ddays/$ownDday/tags", """{"tagIds":["$ownTag"]}""", owner.access).status).isEqualTo(200)
+        assertThat(http.put("/ddays/$otherDday/tags", """{"tagIds":["$otherTag"]}""", other.access).status).isEqualTo(200)
+        assertThat(http.put("/ddays/$ownDday/tags", """{"tagIds":["$otherTag"]}""", owner.access).status).isEqualTo(404)
+        assertThat(http.get("/ddays/$ownDday/tags", owner.access).body).contains(ownTag.toString())
+        assertThat(mapper.readTree(http.get("/ddays?tagId=$otherTag", owner.access).body).path("totalElements").asInt()).isZero()
+
+        assertThat(jdbc.sql("SELECT id FROM dday_tag").query(UUID::class.java).list()).isEmpty()
+        assertThat(jdbc.sql("SELECT tag_id FROM dday_tag_assignment").query(UUID::class.java).list()).isEmpty()
+        assertThat(jdbc.sql("UPDATE dday_tag SET color='#000000'").update()).isZero()
+        assertThat(jdbc.sql("DELETE FROM dday_tag").update()).isZero()
+        assertThat(jdbc.sql("DELETE FROM dday_tag_assignment").update()).isZero()
+        assertThatThrownBy {
+            jdbc
+                .sql("INSERT INTO dday_tag (id,user_id,name_ciphertext,color) VALUES (:i,:u,'fixture','#ABCDEF')")
+                .param("i", UUID.randomUUID())
+                .param("u", owner.id)
+                .update()
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { jdbc.sql("UPDATE dday_tag SET user_id=user_id").update() }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy {
+            jdbc
+                .sql(
+                    "UPDATE dday_tag_assignment SET tag_id=tag_id",
+                ).update()
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { jdbc.sql("TRUNCATE dday_tag_assignment").update() }.isInstanceOf(DataAccessException::class.java)
+
+        authenticate(owner.id)
+        tx.executeWithoutResult {
+            scope.bind()
+            assertThat(jdbc.sql("SELECT id FROM dday_tag").query(UUID::class.java).list()).containsExactly(ownTag)
+            assertThat(jdbc.sql("SELECT tag_id FROM dday_tag_assignment").query(UUID::class.java).list()).containsExactly(ownTag)
+            assertThat(jdbc.sql("UPDATE dday_tag SET color='#123456'").update()).isEqualTo(1)
+        }
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                scope.bind()
+                jdbc
+                    .sql("INSERT INTO dday_tag_assignment (user_id,dday_id,tag_id) VALUES (:o,:d,:t)")
+                    .param("o", owner.id)
+                    .param("d", ownDday)
+                    .param("t", otherTag)
+                    .update()
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                scope.bind()
+                jdbc
+                    .sql("INSERT INTO dday_tag_assignment (user_id,dday_id,tag_id) VALUES (:o,:d,:t)")
+                    .param("o", owner.id)
+                    .param("d", otherDday)
+                    .param("t", ownTag)
+                    .update()
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                scope.bind()
+                jdbc
+                    .sql("INSERT INTO dday_tag (id,user_id,name_ciphertext,color) VALUES (:i,:u,'fixture','#ABCDEF')")
+                    .param("i", UUID.randomUUID())
+                    .param("u", other.id)
+                    .update()
+            }
+        }.isInstanceOf(DataAccessException::class.java)
+        SecurityContextHolder.clearContext()
+        assertThat(setting()).isEmpty()
+        assertThat(jdbc.sql("SELECT id FROM dday_tag").query(UUID::class.java).list()).isEmpty()
+
+        // Tag deletion cascades links, not the D-Day. Account withdrawal cascades both, only for the owner.
+        assertThat(http.delete("/dday-tags/$ownTag", owner.access).status).isEqualTo(204)
+        assertThat(mapper.readTree(http.get("/ddays/$ownDday/tags", owner.access).body).size()).isZero()
+        assertThat(http.get("/ddays/$ownDday", owner.access).status).isEqualTo(200)
+        val replacement = createTag(owner, "replacement")
+        assertThat(http.put("/ddays/$ownDday/tags", """{"tagIds":["$replacement"]}""", owner.access).status).isEqualTo(200)
+        assertThat(http.deleteJson("/user", """{"provider":"google","token":"${owner.subject}"}""", owner.access).status)
+            .isEqualTo(204)
+        assertThat(http.get("/dday-tags", owner.access).status).isEqualTo(401)
+        assertThat(http.get("/ddays/$otherDday/tags", other.access).body).contains(otherTag.toString())
+        fixture.admin { statement ->
+            for (table in listOf("dday_tag", "dday_tag_assignment")) {
+                statement.executeQuery("SELECT count(*) FROM $schema.$table WHERE user_id = '${owner.id}'").use {
+                    assertThat(it.next()).isTrue()
+                    assertThat(it.getLong(1)).isZero()
+                }
+            }
+        }
+    }
+
+    private fun createTag(
+        session: Session,
+        name: String,
+    ): UUID {
+        val result = http.post("/dday-tags", """{"name":"$name","color":"#abc123"}""", session.access)
+        assertThat(result.status).isEqualTo(201)
+        assertThat(mapper.readTree(result.body).path("color").asString()).isEqualTo("#ABC123")
+        return UUID.fromString(mapper.readTree(result.body).path("id").asString())
+    }
+
     private fun login(): Session {
         val subject = UUID.randomUUID().toString()
         val result = http.post("/auth/oauth/google", oauthLoginJson(subject))
@@ -525,6 +638,8 @@ private class RlsFixture : AutoCloseable {
             statement.execute("ALTER SCHEMA $schema OWNER TO $migrationRole")
             for (table in listOf(
                 "dday",
+                "dday_tag",
+                "dday_tag_assignment",
                 "holiday",
                 "app_user",
                 "social_account",
@@ -542,6 +657,8 @@ private class RlsFixture : AutoCloseable {
             statement.execute("GRANT USAGE ON SCHEMA $schema TO $role")
             // Match current DatabaseMigration grants, with command-specific RLS on account DELETE.
             statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON $schema.dday, $schema.holiday, $schema.refresh_token TO $role")
+            statement.execute("GRANT SELECT, INSERT, DELETE ON $schema.dday_tag, $schema.dday_tag_assignment TO $role")
+            statement.execute("GRANT UPDATE (name_ciphertext, color) ON $schema.dday_tag TO $role")
             statement.execute(
                 "GRANT SELECT, INSERT, UPDATE ON $schema.social_account, $schema.device, " +
                     "$schema.account_device, $schema.login_session TO $role",

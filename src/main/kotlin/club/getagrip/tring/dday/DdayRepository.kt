@@ -75,10 +75,12 @@ class DdayRepository(
     internal fun countOwned(
         userId: UUID,
         visibility: DdayVisibility,
+        tagId: UUID? = null,
     ): Long =
         jdbc
-            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId ${visibility.sqlFilter}")
+            .sql("SELECT COUNT(*) FROM dday WHERE user_id = :userId ${visibility.sqlFilter} ${tagFilter(tagId)}")
             .param("userId", userId)
+            .bindTagId(tagId)
             .query(Long::class.java)
             .single()
 
@@ -88,6 +90,7 @@ class DdayRepository(
         limit: Int,
         offset: Long,
         visibility: DdayVisibility,
+        tagId: UUID? = null,
     ): List<StoredDday> {
         val orderBy = ddayOrderBy(sort)
         return jdbc
@@ -97,16 +100,33 @@ class DdayRepository(
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
-                WHERE user_id = :userId ${visibility.sqlFilter}
+                WHERE user_id = :userId ${visibility.sqlFilter} ${tagFilter(tagId)}
                 ORDER BY $orderBy
                 LIMIT :limit OFFSET :offset
                 """.trimIndent(),
             ).param("userId", userId)
+            .bindTagId(tagId)
             .param("limit", limit)
             .param("offset", offset)
             .query { rs, _ -> rs.toDday() }
             .list()
     }
+
+    // EXISTS keeps one row per D-Day even when it has multiple assignments.
+    private fun tagFilter(tagId: UUID?): String =
+        if (tagId == null) {
+            ""
+        } else {
+            """
+            AND EXISTS (
+                SELECT 1 FROM dday_tag_assignment a
+                WHERE a.user_id = dday.user_id AND a.dday_id = dday.id AND a.tag_id = :tagId
+            )
+            """.trimIndent()
+        }
+
+    private fun JdbcClient.StatementSpec.bindTagId(tagId: UUID?): JdbcClient.StatementSpec =
+        if (tagId == null) this else param("tagId", tagId)
 
     fun listOwnedBetween(
         userId: UUID,

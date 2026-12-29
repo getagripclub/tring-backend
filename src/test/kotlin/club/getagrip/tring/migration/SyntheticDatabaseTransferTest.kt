@@ -78,7 +78,11 @@ class SyntheticDatabaseTransferTest {
         val destination = flyway(target, "tring", password)
         destination.migrate()
         destination.validate()
-        assertThat(destination.info().applied().mapNotNull { it.version?.version }).containsExactly("8", "9", "10", "11", "12", "13", "14")
+        assertThat(
+            destination.info().applied().mapNotNull {
+                it.version?.version
+            },
+        ).containsExactly("8", "9", "10", "11", "12", "13", "14", "15", "16", "17")
         DriverManager.getConnection(target, "tring", password).use {
             assertThat(snapshot(it)).isEqualTo(expected)
             verifyConstraints(it)
@@ -92,13 +96,29 @@ class SyntheticDatabaseTransferTest {
         val keyring = "1:" + "ef".repeat(32)
         val owner = UUID.fromString(userA)
         val record = UUID.fromString(id(5))
-        val ciphertext = DdayNameCrypto.fromKeyring(keyring).encrypt(owner, record, "기념일")
+        val crypto = DdayNameCrypto.fromKeyring(keyring)
+        val ciphertext = crypto.encrypt(owner, record, "기념일")
+        val tag = UUID.randomUUID()
+        val tagCiphertext = crypto.encryptTagName(owner, tag, "개인 분류")
         val encryptedSnapshot =
             DriverManager.getConnection(target, "tring", password).use { connection ->
                 connection.prepareStatement("UPDATE dday SET name=?, name_format=1 WHERE id=?").use { statement ->
                     statement.setString(1, ciphertext)
                     statement.setObject(2, record)
                     assertThat(statement.executeUpdate()).isEqualTo(1)
+                }
+                connection.prepareStatement("INSERT INTO dday_tag (id,user_id,name_ciphertext,color) VALUES (?,?,?,?)").use {
+                    it.setObject(1, tag)
+                    it.setObject(2, owner)
+                    it.setString(3, tagCiphertext)
+                    it.setString(4, "#ABCDEF")
+                    assertThat(it.executeUpdate()).isEqualTo(1)
+                }
+                connection.prepareStatement("INSERT INTO dday_tag_assignment (user_id,dday_id,tag_id) VALUES (?,?,?)").use {
+                    it.setObject(1, owner)
+                    it.setObject(2, record)
+                    it.setObject(3, tag)
+                    assertThat(it.executeUpdate()).isEqualTo(1)
                 }
                 snapshot(connection)
             }
@@ -129,6 +149,25 @@ class SyntheticDatabaseTransferTest {
                     assertThat(DdayNameCrypto.fromKeyring(keyring).decrypt(owner, record, row.getString("name"))).isEqualTo("기념일")
                 }
             }
+            it
+                .prepareStatement(
+                    """
+                    SELECT t.name_ciphertext, t.color, a.dday_id
+                    FROM dday_tag t JOIN dday_tag_assignment a ON a.user_id=t.user_id AND a.tag_id=t.id
+                    WHERE t.id=? AND t.user_id=?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, tag)
+                    statement.setObject(2, owner)
+                    statement.executeQuery().use { row ->
+                        assertThat(row.next()).isTrue()
+                        assertThat(row.getString("name_ciphertext")).isEqualTo(tagCiphertext)
+                        assertThat(crypto.decryptTagName(owner, tag, row.getString("name_ciphertext"))).isEqualTo("개인 분류")
+                        assertThat(row.getString("color")).isEqualTo("#ABCDEF")
+                        assertThat(row.getObject("dday_id", UUID::class.java)).isEqualTo(record)
+                        assertThat(row.next()).isFalse()
+                    }
+                }
             verifyConstraints(it)
         }
     }
