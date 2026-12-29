@@ -23,7 +23,7 @@ class DdayService(
 ) {
     @Transactional
     fun create(request: DdayWriteRequest): DdayResponse {
-        val userId = currentUserId()
+        val userId = authService.currentUserId()
         val now = currentTime()
         val id = UUID.randomUUID()
         val name = requireName(request.name)
@@ -50,7 +50,7 @@ class DdayService(
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
         val orders = parseDdaySort(sort)
-        val userId = currentUserId()
+        val userId = authService.currentUserId()
         val offset = index.toLong() * pageSize.toLong()
         val today = LocalDate.now(calendar)
         val (total, content) =
@@ -89,14 +89,14 @@ class DdayService(
 
     @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse =
-        toResponse(ddays.findOwned(id, currentUserId()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
+        toResponse(ddays.findOwned(id, authService.currentUserId()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
 
     @Transactional
     fun update(
         id: UUID,
         request: DdayWriteRequest,
     ): DdayResponse {
-        val userId = currentUserId()
+        val userId = authService.currentUserId()
         val existing = ddays.findOwned(id, userId) ?: throw DdayNotFoundException()
         val name = requireName(request.name)
         val updated =
@@ -114,7 +114,7 @@ class DdayService(
 
     @Transactional
     fun delete(id: UUID) {
-        if (!ddays.deleteOwned(id, currentUserId())) {
+        if (!ddays.deleteOwned(id, authService.currentUserId())) {
             throw DdayNotFoundException()
         }
     }
@@ -131,8 +131,6 @@ class DdayService(
             }
         return dday.toApiResponse(today, name)
     }
-
-    private fun currentUserId(): UUID = authService.currentUser().id
 
     private fun currentTime(): Instant = clock.instant()
 

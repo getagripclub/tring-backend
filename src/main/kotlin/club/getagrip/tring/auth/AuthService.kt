@@ -134,15 +134,17 @@ class AuthService(
         }
     }
 
+    fun currentUserId(): UUID {
+        val authentication = SecurityContextHolder.getContext().authentication ?: throw AuthenticationRequiredException()
+        if (!authentication.isAuthenticated || authentication.authorities.none { it.authority == "ROLE_USER" }) {
+            throw AuthenticationRequiredException()
+        }
+        return authentication.principal as? UUID ?: throw AuthenticationRequiredException()
+    }
+
     @Transactional(readOnly = true)
     fun currentUser(): UserResponse {
-        val principal = SecurityContextHolder.getContext().authentication?.principal
-        val userId =
-            principal as? UUID
-                ?: throw AuthenticationRequiredException()
-        val user =
-            users.findById(userId)
-                ?: throw AuthenticationRequiredException()
+        val user = users.findById(currentUserId()) ?: throw AuthenticationRequiredException()
         return user.toResponse()
     }
 

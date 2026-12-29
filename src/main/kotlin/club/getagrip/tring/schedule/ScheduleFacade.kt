@@ -32,7 +32,7 @@ class ScheduleFacade(
         }
         val start = LocalDate.of(checkedYear, checkedMonth, 1)
         val end = start.withDayOfMonth(start.lengthOfMonth())
-        val userId = auth.currentUser().id
+        val userId = auth.currentUserId()
         return ScheduleResponse(
             year = checkedYear,
             month = checkedMonth,

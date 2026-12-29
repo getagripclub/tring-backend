@@ -6,15 +6,21 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
@@ -34,9 +40,13 @@ class AuthEndpointTest(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val dataSource: DataSource,
     @Autowired private val accessTokens: AccessTokens,
+    @Autowired private val authService: AuthService,
 ) {
     @field:LocalServerPort
     var port: Int = 0
+
+    @MockitoSpyBean
+    lateinit var users: UserRepository
 
     @MockitoBean
     lateinit var alerts: DiscordErrorAlerts
@@ -102,6 +112,66 @@ class AuthEndpointTest(
         assertThat(profile.path("nickname").asString()).isEqualTo("Ada")
         assertThat(profile.path("id").asString()).isEqualTo(session.path("user").path("id").asString())
         assertThat(userColumns()).doesNotContain("password_hash").contains("nickname", "email")
+    }
+
+    @Test
+    fun `dday and schedule APIs reuse the authenticated ID while profile APIs read current user data`() {
+        val owner = session()
+        val other = session()
+        val ownerId = UUID.fromString(owner.userId)
+        clearInvocations(users)
+        val body = """{"name":"Trip","date":"2026-05-05"}"""
+        val created = http.post("/ddays", body, owner.access)
+        assertThat(created.status).isEqualTo(201)
+        val id = mapper.readTree(created.body).path("id").asString()
+        assertThat(http.get("/ddays", owner.access).status).isEqualTo(200)
+        assertThat(http.get("/ddays/$id", owner.access).status).isEqualTo(200)
+        assertThat(http.put("/ddays/$id", body, owner.access).status).isEqualTo(200)
+        assertThat(http.patch("/ddays/$id", body, owner.access).status).isEqualTo(200)
+        val ownedSchedule = http.get("/schedules?year=2026&month=5", owner.access)
+        val otherSchedule = http.get("/schedules?year=2026&month=5", other.access)
+        assertThat(ownedSchedule.status).isEqualTo(200)
+        assertThat(otherSchedule.status).isEqualTo(200)
+        assertThat(mapper.readTree(ownedSchedule.body).path("ddays")).hasSize(1)
+        assertThat(mapper.readTree(otherSchedule.body).path("ddays")).isEmpty()
+        assertThat(http.get("/ddays/$id", other.access).status).isEqualTo(404)
+        assertThat(http.delete("/ddays/$id", other.access).status).isEqualTo(404)
+        assertThat(http.delete("/ddays/$id", owner.access).status).isEqualTo(204)
+        assertThat(http.get("/ddays").status).isEqualTo(401)
+        assertThat(http.get("/schedules?year=2026&month=5").status).isEqualTo(401)
+        verifyNoInteractions(users)
+
+        jdbc.sql("UPDATE app_user SET nickname = 'Updated' WHERE id = :id").param("id", ownerId).update()
+        for (path in listOf("/user", "/users/me")) {
+            val profile = http.get(path, owner.access)
+            assertThat(profile.status).isEqualTo(200)
+            assertThat(mapper.readTree(profile.body).path("nickname").asString()).isEqualTo("Updated")
+        }
+        verify(users, times(2)).findById(ownerId)
+    }
+
+    @Test
+    fun `current user ID requires authenticated user authority and a UUID principal`() {
+        val id = UUID.randomUUID()
+        val context = SecurityContextHolder.createEmptyContext()
+        SecurityContextHolder.setContext(context)
+        try {
+            assertThatThrownBy { authService.currentUserId() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            context.authentication = UsernamePasswordAuthenticationToken.unauthenticated(id, null)
+            assertThatThrownBy { authService.currentUserId() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            context.authentication =
+                UsernamePasswordAuthenticationToken.authenticated(id, null, listOf(SimpleGrantedAuthority("ROLE_ADMIN")))
+            assertThatThrownBy { authService.currentUserId() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            context.authentication =
+                UsernamePasswordAuthenticationToken.authenticated("anonymous", null, listOf(SimpleGrantedAuthority("ROLE_USER")))
+            assertThatThrownBy { authService.currentUserId() }.isInstanceOf(AuthenticationRequiredException::class.java)
+            context.authentication =
+                UsernamePasswordAuthenticationToken.authenticated(id, null, listOf(SimpleGrantedAuthority("ROLE_USER")))
+            assertThat(authService.currentUserId()).isEqualTo(id)
+            verifyNoInteractions(users)
+        } finally {
+            SecurityContextHolder.clearContext()
+        }
     }
 
     @Test
