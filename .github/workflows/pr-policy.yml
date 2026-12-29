@@ -7,6 +7,12 @@ on:
   issues:
     types: [edited, closed, reopened]
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Optional PR number (empty rechecks all open PRs targeting main)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
