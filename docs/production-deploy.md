@@ -37,3 +37,5 @@ V12 최초 자동 배포 이후부터 두 앱 슬롯(`app`, `app-green`)에 동�
 - 최초 라우터 전환은 `TRING_DEPLOY_SHARED_BASE`에 실제 공유 nginx 외부 경로(예: `http://<OCI-public-ip>/dday`)를 지정해야 한다. localhost는 다른 경로로 응답할 수 있으므로 슬롯 헤더 검증에 사용하지 않는다. HTTPS 공개 경로와 직접 라우터 검증은 유지한다. 최초 nginx 전환은 일시적인 502가 발생할 수 있으므로 정기 배포의 무중단 검증과 구분한다.
 - 초기 전환 실패 시 이전 공개 경로, 앱·DB 상태와 nginx worker drain이 검증된 경우에만 중지된 `tring-router`를 정리하고 라우터 설정을 별도 rollback 디렉터리로 보존한다. pending marker 또는 불확실한 복원 상태가 있으면 재실행하지 않는다.
 - 초기 전환과 리허설은 자동 배포 runner와 동일한 `ubuntu` 운영 계정으로 수행한다. 전체 스크립트를 root로 실행하면 release marker와 compose 파일의 권한이 달라질 수 있다. 공유 nginx 설정 갱신에만 sudo를 사용한다.
+
+- 요청 drain, Spring Boot SIGTERM 종료 및 실제 운영 로그 근거: [블루그린 배포와 Graceful Shutdown](graceful-shutdown.md).
