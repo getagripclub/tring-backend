@@ -88,6 +88,9 @@ jobs:
           python3 scripts/tring-reviewed-rls-migration.test.py
           bash -n scripts/classify-production-deploy.sh
           python3 scripts/classify-production-deploy.test.py
+          python3 scripts/validate-compatible-migrations.test.py
+          bash -n scripts/tring-compatible-migration.sh
+          python3 scripts/tring-compatible-migration.test.py
       - name: Run PostgreSQL migrations and build
         env:
           TRING_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tring_test
@@ -95,6 +98,9 @@ jobs:
       - name: Rehearse DB role transfer with the packaged app
         timeout-minutes: 5
         run: ./scripts/test-db-role-transition.sh
+      - name: Rehearse reviewed SQL-only migration with the packaged app
+        timeout-minutes: 5
+        run: bash scripts/test-reviewed-sql-migration.sh
       - name: Smoke test the Docker Compose stack
         timeout-minutes: 12
         run: ./scripts/smoke-compose.sh

@@ -13,30 +13,28 @@ ref=$1 before=$2 target=$3
 git cat-file -e "$before^{commit}" 2>/dev/null && git cat-file -e "$target^{commit}" 2>/dev/null ||
     blocked 'before or target commit not available'
 git merge-base --is-ancestor "$before" "$target" || blocked 'before is not ancestor of target'
-# Keep these paths in sync with the automatic deployment guard. Any protected
-# change (even mixed with ordinary code) needs the separate operator procedure.
-if git diff --quiet --no-ext-diff --no-textconv --no-renames "$before" "$target" -- \
-    src/main/resources src/main/kotlin/club/getagrip/dday/time src/main/kotlin/club/getagrip/tring/time src/main/kotlin/club/getagrip/tring/database \
-    compose.yml compose.pg-cron.yml Dockerfile.postgres-cron scripts/provision-db-roles.sql scripts/provision-db-roles.sh scripts/provision-refresh-token-cron.sql; then
-    :
-else
-    status=$?
-    [[ "$status" == 1 ]] || blocked 'git diff failed'
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# This workflow may classify the exact reviewed main commit, but can never
+# supply the root-owned tooling installation anchor used by the host.
+plan=$(python3 "$script_dir/validate-compatible-migrations.py" "$PWD" "$before" "$target") ||
+    blocked 'compatible migration review failed'
+if [[ "$plan" == operator-required ]]; then
     printf 'operator-required\n'
     exit 0
+elif [[ "$plan" =~ ^migration-automatic\ [1-9][0-9]*\ [1-9][0-9]*$ ]]; then
+    printf 'migration-automatic\n'
+    exit 0
+elif [[ "$plan" != automatic ]]; then
+    blocked 'invalid compatibility classification'
 fi
-# These exact CI/policy/documentation files do not change a deployed application.
-# Everything else, including unknown paths and any mixed application changes,
-# remains eligible for the existing cumulative guard on the host.
+# Keep the existing policy-only no-op behavior after the tooling/protected
+# checks. These exact verification files are not packaged into the application.
 if git diff --quiet --no-ext-diff --no-textconv --no-renames "$before" "$target" -- . \
     ':(top,exclude,literal).github/pull_request_template.md' \
     ':(top,exclude,literal).github/workflows/pr-policy.yml' \
-    ':(top,exclude,literal).github/workflows/deploy.yml' \
     ':(top,exclude,literal)docs/contributing.md' \
     ':(top,exclude,literal)scripts/github-workflow.mjs' \
-    ':(top,exclude,literal)scripts/github-workflow.test.mjs' \
-    ':(top,exclude,literal)scripts/classify-production-deploy.sh' \
-    ':(top,exclude,literal)scripts/classify-production-deploy.test.py'; then
+    ':(top,exclude,literal)scripts/github-workflow.test.mjs'; then
     printf 'verification-only\n'
 else
     status=$?

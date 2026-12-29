@@ -4,7 +4,7 @@ IFS= read -r request
 # Root-owned static host configuration contains paths only, no secret values.
 source /etc/tring-deploy.conf
 cd "$TRING_DEPLOY_RELEASE_DIR"
-export TRING_DEPLOY_MIGRATION_ENV TRING_DEPLOY_BACKUP_DIR TRING_DEPLOY_BACKUP_KEY_DIR
+export TRING_DEPLOY_MIGRATION_ENV TRING_DEPLOY_BACKUP_DIR TRING_DEPLOY_BACKUP_KEY_DIR TRING_DEPLOY_SQL_MIGRATOR_IMAGE TRING_DEPLOY_SQL_MIGRATOR_REVISION
 release_script=/usr/local/libexec/tring-oci-release
 if [[ -f ACTIVE_RELEASE ]]; then
     release_script=/usr/local/libexec/tring-oci-bluegreen

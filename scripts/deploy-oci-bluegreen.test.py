@@ -39,7 +39,7 @@ if name=="stat": print("0" if "%u" in args else "600"); done()
 if name=="date": print("1200" if "+%H%M" in args else "2026"); done()
 if name=="curl":
     url=args[-1]
-    if scenario=="post-switch" and d["route"]=="green" and not d["blue_running"] and "public" in url: done(22)
+    if scenario in ("post-switch","auto-post-switch") and d["route"]=="green" and not d["blue_running"] and "public" in url: done(22)
     if scenario=="public-switch" and d["route"]=="green" and "public" in url: done(22)
     if "-D" in args: print("HTTP/1.1 200 OK\r\nX-Tring-Slot: "+d["route"]+"\r\n")
     elif "health" in url: print('{"status":"UP"}')
@@ -71,7 +71,7 @@ if args[0]=="inspect":
     if args[-1]=="d"*64: print("healthy sha256:db")
     else:
         slot="blue" if args[-1]=="a"*64 else "green"
-        unhealthy=scenario=="candidate-fail" and d[slot+"_image"]=="new"
+        unhealthy=scenario in ("candidate-fail","auto-candidate-fail") and d[slot+"_image"]=="new"
         if args[-2]=="{{.Image}}":
             print("sha256:"+("new" if scenario=="standby-not-current" else d[slot+"_image"]))
         else:print(("unhealthy" if unhealthy else "healthy")+" sha256:"+d[slot+"_image"])
@@ -112,7 +112,24 @@ class BlueGreenTest(unittest.TestCase):
             (root/"state.json").write_text(json.dumps(dict(route=initial,blue_running=initial=="blue",green_running=initial=="green",blue_image="old",green_image="old")))
             env=dict(os.environ,TEST_ROOT=path,SCENARIO=scenario,TRING_DEPLOY_ROUTER_DIR=str(router),TRING_DEPLOY_PUBLIC_BASE="https://public.test/dday",TRING_DEPLOY_ROUTER_TEMPLATE=str(template))
             env["PATH"]=f"{mocked}:{env['PATH']}"
-            script=SCRIPT
+            # Redirect fixed installed paths only in the disposable test copy.
+            compatible_validator=root/"compatible.py"
+            compatible_validator.write_text(
+                "import os\ns=os.environ['SCENARIO']\n"
+                "print('operator-required' if s=='schema' else 'migration-automatic 14 17' if s.startswith('auto-') else 'automatic')\n"
+            )
+            compatible_helper=root/"compatible-helper"
+            compatible_helper.write_text(
+                '#!/usr/bin/env bash\necho compatible-helper >> calls.log\n'
+                '[[ $SCENARIO != auto-preflight-fail ]] || exit 1\n'
+                'echo "$1 $2 $3" > .app-deploy-pending\n'
+                '[[ $SCENARIO != auto-migration-fail ]]\n'
+            )
+            compatible_helper.chmod(0o755)
+            script=root/"bluegreen.sh"
+            script.write_text(SCRIPT.read_text()
+                .replace("/usr/local/libexec/tring-validate-compatible-migrations",str(compatible_validator))
+                .replace("/usr/local/libexec/tring-compatible-migration",str(compatible_helper)))
             if mode=="--apply-reviewed-rls":
                 # Redirect fixed reviewed-installation paths only in a disposable script copy.
                 config=root/"host.conf"
@@ -182,6 +199,34 @@ class BlueGreenTest(unittest.TestCase):
         self.assertTrue(d["blue_running"]); self.assertTrue(d["green_running"])
         self.assertEqual(d["route"],"green"); self.assertNotIn("stop -t 30 app\n",log)
         self.assertFalse(pending)
+
+    def test_compatible_migration_runs_before_candidate_and_switch(self):
+        r,d,marker,log,pending,config=self.run_case("auto-success")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(marker,"green "+NEW)
+        self.assertLess(log.index("docker build"),log.index("\ncompatible-helper\n"))
+        self.assertLess(log.index("\ncompatible-helper\n"),log.index("up -d --no-deps --no-build app-green"))
+        self.assertLess(log.index("up -d --no-deps --no-build app-green"),log.index("nginx -s reload"))
+        self.assertFalse(pending)
+
+    def test_compatible_preflight_failure_has_no_pending_or_candidate(self):
+        r,d,marker,log,pending,config=self.run_case("auto-preflight-fail")
+        self.assertNotEqual(r.returncode,0,r.stderr)
+        self.assertIn("\ncompatible-helper\n",log)
+        self.assertNotIn("up -d --no-deps --no-build app-green",log)
+        self.assertNotIn("nginx -s reload",log)
+        self.assertFalse(pending);self.assertEqual(marker,"blue "+OLD)
+
+    def test_compatible_failure_retains_pending_after_migration(self):
+        for scenario in ("auto-migration-fail","auto-candidate-fail","auto-post-switch"):
+            with self.subTest(scenario=scenario):
+                r,d,marker,log,pending,config=self.run_case(scenario)
+                self.assertNotEqual(r.returncode,0,r.stderr)
+                self.assertIn("\ncompatible-helper\n",log)
+                self.assertTrue(pending)
+                self.assertEqual(d["route"],"blue")
+                self.assertTrue(d["blue_running"])
+                self.assertEqual(marker,"blue "+OLD)
 
     def test_reviewed_refuses_invalid_approval_or_old_standby_before_build(self):
         for scenario in ("approval-refused","standby-not-current"):
