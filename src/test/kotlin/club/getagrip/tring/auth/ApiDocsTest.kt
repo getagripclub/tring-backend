@@ -93,6 +93,18 @@ class ApiDocsLocalProfileTest {
         ).isTrue()
         assertThat(
             paths
+                .path("/user")
+                .path("delete")
+                .path("responses")
+                .path("204")
+                .path("headers")
+                .path("X-OAuth-Revocation-Status")
+                .path("schema")
+                .path("enum")
+                .toString(),
+        ).contains("revoked", "manual_action_required", "client_action_required", "not_attempted")
+        assertThat(
+            paths
                 .path("/users/me")
                 .path("get")
                 .path("deprecated")

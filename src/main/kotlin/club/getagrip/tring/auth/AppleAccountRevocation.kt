@@ -4,34 +4,33 @@ import org.springframework.http.MediaType
 import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
-import org.springframework.web.client.RestClientResponseException
 import tools.jackson.databind.json.JsonMapper
+import java.time.Clock
 
 /**
- * The authorization code is single-use. Verify its exchanged identity before revoking
- * to avoid revoking a different user's Apple authorization.
+ * The code exchange verifies the same Apple identity before deletion. Only the
+ * transient refresh token can revoke the grant, and only after the local commit.
  */
 class AppleAccountRevocation(
     private val http: RestClient,
     private val properties: OAuthProperties,
     private val identities: IdTokenVerifier,
     private val credentials: AppleRevocationCredentials =
-        AppleRevocationCredentials(
-            properties.appleRevocationClientId,
-            properties.appleRevocationClientSecret,
-        ),
+        AppleRevocationCredentials(properties.appleRevocationClientId, properties.appleRevocationClientSecret),
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     private val mapper = JsonMapper.builder().build()
 
-    fun revoke(
+    fun prepare(
         subject: String,
-        code: String,
-    ) {
+        rawCode: String?,
+    ): PreparedOAuthRevocation {
+        val code =
+            rawCode?.trim()?.takeIf { it.isNotEmpty() && it.none { ch -> ch.isISOControl() || ch.isWhitespace() } }
+                ?: return manualRevocation()
         val clientId = credentials.clientId.trim()
-        val secret = credentials.clientSecret.trim()
-        if (clientId !in properties.clientIds(OAuthProvider.APPLE) || secret.isBlank()) {
-            throw AppleRevocationUnavailableException()
-        }
+        if (clientId !in properties.clientIds(OAuthProvider.APPLE)) return manualRevocation()
+        val secret = credentials.secretAt(clock.instant()) ?: return manualRevocation()
         val response =
             try {
                 http
@@ -44,46 +43,46 @@ class AppleAccountRevocation(
                             it.add("code", code)
                         },
                     ).retrieve()
-                    .body(String::class.java)
-                    ?: throw AppleRevocationUnavailableException()
-            } catch (ex: RestClientResponseException) {
-                // An invalid/consumed grant requires a new sign-in; do not expose Apple's response.
-                val error = runCatching { mapper.readTree(ex.responseBodyAsString).path("error").asString() }.getOrNull()
-                if (error == "invalid_grant") throw InvalidOAuthTokenException()
-                throw AppleRevocationUnavailableException()
+                    .body(String::class.java) ?: return manualRevocation()
             } catch (_: RestClientException) {
-                throw AppleRevocationUnavailableException()
+                // A consumed grant, missing code or provider outage cannot permanently block
+                // local deletion after the separate ID-token verification succeeded.
+                return manualRevocation()
             }
-        val result = runCatching { mapper.readTree(response) }.getOrElse { throw AppleRevocationUnavailableException() }
-        val idToken =
-            result.path("id_token").asString().takeIf { it.isNotBlank() }
-                ?: throw AppleRevocationUnavailableException()
-        val refreshToken =
-            result.path("refresh_token").asString().takeIf { it.isNotBlank() }
-                ?: throw AppleRevocationUnavailableException()
+        val result = runCatching { mapper.readTree(response) }.getOrElse { return manualRevocation() }
+        val idToken = result.path("id_token").asString().takeIf { it.isNotBlank() } ?: return manualRevocation()
         val exchanged =
             try {
                 identities.verify(OAuthProvider.APPLE, idToken, setOf(clientId), nonce = null)
             } catch (_: OAuthTokenRejectedException) {
                 throw InvalidOAuthTokenException()
             } catch (_: OAuthProviderUnavailableException) {
-                throw AppleRevocationUnavailableException()
+                return manualRevocation()
             }
         if (oauthSubject(exchanged.providerUserId) != subject) throw InvalidOAuthTokenException()
-        try {
-            http
-                .post()
-                .uri("https://appleid.apple.com/auth/revoke")
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(
-                    form(clientId, secret).also {
-                        it.add("token", refreshToken)
-                        it.add("token_type_hint", "refresh_token")
-                    },
-                ).retrieve()
-                .toBodilessEntity()
-        } catch (_: RestClientException) {
-            throw AppleRevocationUnavailableException()
+        val refreshToken = result.path("refresh_token").asString().takeIf { it.isNotBlank() }
+        val token = refreshToken ?: result.path("access_token").asString().takeIf { it.isNotBlank() } ?: return manualRevocation()
+        val tokenType = if (refreshToken != null) "refresh_token" else "access_token"
+        return PreparedOAuthRevocation {
+            val currentSecret =
+                credentials.secretAt(clock.instant()) ?: return@PreparedOAuthRevocation OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
+            try {
+                val result =
+                    http
+                        .post()
+                        .uri("https://appleid.apple.com/auth/revoke")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .body(
+                            form(clientId, currentSecret).also {
+                                it.add("token", token)
+                                it.add("token_type_hint", tokenType)
+                            },
+                        ).retrieve()
+                        .toBodilessEntity()
+                if (result.statusCode.value() == 200) OAuthRevocationStatus.REVOKED else OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
+            } catch (_: RestClientException) {
+                OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
+            }
         }
     }
 

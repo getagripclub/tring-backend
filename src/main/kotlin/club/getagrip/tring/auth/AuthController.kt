@@ -2,6 +2,7 @@ package club.getagrip.tring.auth
 
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.headers.Header
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -30,7 +31,7 @@ class AuthController(
             "provider is google, naver, kakao, or apple. " +
                 "Google and Apple: token is an id_token. The signature is checked against the provider JWKS, " +
                 "and iss, aud (a configured client id), and exp are checked. " +
-                "Kakao: token is an access_token for https://kapi.kakao.com/v2/user/me. " +
+                "Kakao: token is an access_token verified against the configured app ID, member ID, expiry, and user profile. " +
                 "Naver: token is an access_token for https://openapi.naver.com/v1/nid/me. " +
                 "The user is found or created by the provider and provider user id. " +
                 "Apple may send nonce and name. name is stored as the nickname only on the first login. " +
@@ -100,23 +101,40 @@ class UserController(
     @Operation(
         summary = "Permanently delete the signed-in user's account",
         description =
-            "Reauthenticate with the same social account. Apple also requires a fresh authorization code. " +
+            "Reauthenticate with the same social account. Provide a fresh Apple authorization code when available. " +
                 "No recovery period; all account-owned data and sessions are removed. A subsequent signup creates a new account.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
     @ApiResponses(
         value = [
-            ApiResponse(responseCode = "204", description = "Account and owned data deleted."),
-            ApiResponse(responseCode = "400", description = "Invalid request or missing Apple authorization code."),
+            ApiResponse(
+                responseCode = "204",
+                description = "Account and owned data deleted; the header reports the separate provider revocation outcome.",
+                headers = [
+                    Header(
+                        name = "X-OAuth-Revocation-Status",
+                        schema =
+                            Schema(
+                                allowableValues = [
+                                    "revoked",
+                                    "not_attempted",
+                                    "manual_action_required",
+                                    "client_action_required",
+                                ],
+                            ),
+                    ),
+                ],
+            ),
+            ApiResponse(responseCode = "400", description = "Invalid request."),
             ApiResponse(responseCode = "401", description = "Session invalid, reauthentication failed, or previous deletion completed."),
-            ApiResponse(responseCode = "503", description = "Provider verification or revocation unavailable; account retained."),
+            ApiResponse(responseCode = "503", description = "Same-account verification unavailable; account retained."),
         ],
     )
     fun delete(
         @Valid @RequestBody request: AccountDeletionRequest,
     ): ResponseEntity<Void> {
-        authService.deleteCurrentUser(request)
-        return ResponseEntity.noContent().build()
+        val status = authService.deleteCurrentUser(request)
+        return ResponseEntity.noContent().header("X-OAuth-Revocation-Status", status.headerValue).build()
     }
 }
 

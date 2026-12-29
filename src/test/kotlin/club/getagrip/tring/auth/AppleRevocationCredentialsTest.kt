@@ -7,6 +7,45 @@ import org.springframework.mock.env.MockEnvironment
 
 class AppleRevocationCredentialsTest {
     @Test
+    fun `dynamic p8 creates short lived ES256 client secret with required claims`() {
+        val pair =
+            java.security.KeyPairGenerator
+                .getInstance("EC")
+                .apply {
+                    initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+                }.generateKeyPair()
+        val encoded =
+            java.util.Base64
+                .getEncoder()
+                .encodeToString(pair.private.encoded)
+        val now = java.time.Instant.parse("2026-12-29T00:00:00Z")
+        val credentials = AppleRevocationCredentials("native-client", "legacy", "TEAM123456", "KEY1234567", encoded)
+        val signed =
+            com.nimbusds.jwt.SignedJWT
+                .parse(checkNotNull(credentials.secretAt(now)))
+        assertThat(signed.header.algorithm).isEqualTo(com.nimbusds.jose.JWSAlgorithm.ES256)
+        assertThat(signed.header.keyID).isEqualTo("KEY1234567")
+        assertThat(signed.jwtClaimsSet.issuer).isEqualTo("TEAM123456")
+        assertThat(signed.jwtClaimsSet.subject).isEqualTo("native-client")
+        assertThat(signed.jwtClaimsSet.audience).containsExactly("https://appleid.apple.com")
+        assertThat(signed.jwtClaimsSet.issueTime.toInstant()).isEqualTo(now)
+        assertThat(signed.jwtClaimsSet.expirationTime.toInstant()).isEqualTo(now.plusSeconds(300))
+        assertThat(
+            signed.verify(
+                com.nimbusds.jose.crypto
+                    .ECDSAVerifier(pair.public as java.security.interfaces.ECPublicKey),
+            ),
+        ).isTrue()
+        assertThat(credentials.toString()).doesNotContain(encoded, "legacy")
+    }
+
+    @Test
+    fun `partial dynamic config does not reuse stale legacy JWT`() {
+        val credentials = AppleRevocationCredentials("native-client", "legacy", teamId = "TEAM123456")
+        assertThat(credentials.secretAt(java.time.Instant.EPOCH)).isNull()
+    }
+
+    @Test
     fun `optional short environment aliases resolve from existing process environment`() {
         val environment = MockEnvironment()
         environment.propertySources.addFirst(
