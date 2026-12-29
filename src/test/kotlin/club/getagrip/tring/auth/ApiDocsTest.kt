@@ -59,6 +59,8 @@ class ApiDocsLocalProfileTest {
                 "/users/me" to setOf("get"),
                 "/ddays" to setOf("get", "post"),
                 "/ddays/{id}" to setOf("get", "put", "patch", "delete"),
+                "/ddays/{id}/hide" to setOf("patch"),
+                "/ddays/{id}/show" to setOf("patch"),
                 "/holidays" to setOf("get"),
                 "/admin/holidays/sync" to setOf("post"),
                 "/schedules" to setOf("get"),
@@ -134,11 +136,17 @@ class ApiDocsLocalProfileTest {
                 .path("security")
                 .toString(),
         ).contains("bearer")
+        for (action in listOf("hide", "show")) {
+            val operation = paths.path("/ddays/{id}/$action").path("patch")
+            assertThat(operation.path("security").toString()).contains("bearer")
+            assertThat(operation.path("responses").has("204")).isTrue()
+            assertThat(operation.has("requestBody")).isFalse()
+        }
         val listDdays = root.path("paths").path("/ddays").path("get")
         assertThat(listDdays.path("security").toString()).contains("bearer")
         val parameters = listDdays.path("parameters")
         val names = (0 until parameters.size()).map { parameters.get(it).path("name").asString() }
-        assertThat(names).withFailMessage("parameters were %s", parameters).contains("page", "size", "sort")
+        assertThat(names).withFailMessage("parameters were %s", parameters).contains("page", "size", "sort", "visibility")
         val described = (0 until parameters.size()).joinToString(" ") { parameters.get(it).toString() }
         assertThat(described)
             .contains("createdAt")

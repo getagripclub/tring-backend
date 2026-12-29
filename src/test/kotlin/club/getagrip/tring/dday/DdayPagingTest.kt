@@ -136,6 +136,61 @@ class DdayPagingTest(
     }
 
     @Test
+    fun `visibility filters SQL and decrypted name ordering before counting and paging`() {
+        val owner = signIn()
+        val other = signIn()
+        val datesAndNames =
+            listOf(
+                "2027-01-01" to "alpha",
+                "2027-01-02" to "charlie",
+                "2027-01-03" to "bravo",
+                "2027-01-04" to "delta",
+            )
+        for ((index, entry) in datesAndNames.withIndex()) {
+            val (date, name) = entry
+            val result = http.post("/ddays", """{"name":"$name","date":"$date"}""", owner.access)
+            assertThat(result.status).isEqualTo(201)
+            if (index % 2 == 0) {
+                val id = mapper.readTree(result.body).path("id").asString()
+                assertThat(http.patch("/ddays/$id/hide", token = owner.access).status).isEqualTo(204)
+            }
+        }
+        assertThat(http.post("/ddays", """{"name":"foreign","date":"2027-01-01"}""", other.access).status).isEqualTo(201)
+
+        for ((filter, expected) in listOf(
+            "visible" to listOf("charlie", "delta"),
+            "hidden" to listOf("alpha", "bravo"),
+            "all" to listOf("alpha", "charlie", "bravo", "delta"),
+        )) {
+            for (sort in listOf("date", "name")) {
+                val sorted = if (sort == "name") expected.sorted() else expected
+                sorted.forEachIndexed { index, name ->
+                    val body = page(http.get("/ddays?visibility=$filter&sort=$sort,asc&size=1&page=$index", owner.access))
+                    assertThat(names(body)).containsExactly(name)
+                    assertThat(body.path("totalElements").asInt()).isEqualTo(expected.size)
+                    assertThat(body.path("totalPages").asInt()).isEqualTo(expected.size)
+                    assertThat(body.path("hasNext").asBoolean()).isEqualTo(index < sorted.lastIndex)
+                    assertThat(
+                        body
+                            .path("content")
+                            .get(0)
+                            .path("hidden")
+                            .asBoolean(),
+                    ).isEqualTo(name == "alpha" || name == "bravo")
+                }
+            }
+        }
+        assertThat(names(page(http.get("/ddays", owner.access)))).containsExactly("charlie", "delta")
+        val calendar = mapper.readTree(http.get("/schedules?year=2027&month=1", owner.access).body).path("ddays")
+        assertThat((0 until calendar.size()).map { calendar.get(it).path("name").asString() }).containsExactly("charlie", "delta")
+        for (value in listOf("unknown", "")) {
+            val invalid = http.get("/ddays?visibility=$value", owner.access)
+            assertThat(invalid.status).isEqualTo(400)
+            assertThat(mapper.readTree(invalid.body).path("code").asString()).isEqualTo("INVALID_DDAY_VISIBILITY")
+        }
+    }
+
+    @Test
     fun `sorts by each allowed field and direction and keeps an id tiebreaker`() {
         val user = signIn()
         insert(user.id, uuid(1), "zeta", "2026-01-01", 1_000, 3_000)

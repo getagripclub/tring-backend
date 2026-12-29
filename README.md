@@ -170,6 +170,8 @@ A signed-in user stores their own named dates. Send `Authorization: Bearer` with
 | `GET` | `/ddays/{id}` | Bearer access JWT | Get one of the caller's D-Days |
 | `PUT` | `/ddays/{id}` | Bearer access JWT | Replace `name` and `date` |
 | `PATCH` | `/ddays/{id}` | Bearer access JWT | Replace `name` and `date` |
+| `PATCH` | `/ddays/{id}/hide` | Bearer access JWT | Hide the schedule. Bodyless, `204` |
+| `PATCH` | `/ddays/{id}/show` | Bearer access JWT | Show the schedule. Bodyless, `204` |
 | `DELETE` | `/ddays/{id}` | Bearer access JWT | Delete one of the caller's D-Days. `204` |
 
 Create and update body:
@@ -186,6 +188,7 @@ Response:
   "name": "Trip",
   "date": "2026-12-25",
   "days": 25,
+  "hidden": false,
   "createdAt": "2026-11-30T08:55:00.123+09:00",
   "updatedAt": "2026-11-30T08:55:00.123+09:00"
 }
@@ -193,7 +196,7 @@ Response:
 
 `name` is required, stored trimmed, and at most 100 characters. `date` is required and must be `yyyy-MM-dd`. Both fields are required on `PUT` and `PATCH`. `days` is computed when the response is built and is not stored. The sample `days` of 25 is today 2026-11-30 in Asia/Seoul and a date of 2026-12-25. `createdAt` and `updatedAt` are UTC instants rendered at `+09:00`. Validation failures are `400` with `{"error":"..."}`. A missing or invalid access token is `401`.
 
-`GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. Name sorting is performed on the authorized, decrypted set before slicing, using Unicode code-point order; for more than 10,000 owned records it returns 422 (date sorting remains available). An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
+`GET /ddays` is paged. `page` is zero-based and defaults to 0. `size` defaults to 20 and is capped at 100. `sort` is `field,direction`. Allowed fields are `date`, `name`, `createdAt`, and `updatedAt`. Direction is `asc` or `desc` and defaults to `asc`. Repeat `sort` to combine fields. The default order is `date` ascending, then `id` ascending so a tie keeps the same row on the same page. Name sorting is performed on the authorized, decrypted set before slicing, using Unicode code-point order; for more than 10,000 matching owned records it returns 422 (date sorting remains available). An unknown field, a bad direction, a negative page, or a size below 1 is `400` with `{"error":"..."}`.
 
 ```text
 GET /ddays?page=0&size=20&sort=date,asc
@@ -211,6 +214,7 @@ GET /ddays?sort=updatedAt,asc
       "name": "Trip",
       "date": "2026-12-25",
       "days": 25,
+      "hidden": false,
       "createdAt": "2026-11-30T08:55:00.123+09:00",
       "updatedAt": "2026-11-30T08:55:00.123+09:00"
     }
@@ -224,6 +228,14 @@ GET /ddays?sort=updatedAt,asc
 ```
 
 `content` uses the same item shape as the other D-Day responses. `totalPages` is 0 when the caller has no D-Days. A page past the end is empty and `hasNext` is false.
+
+### Visibility
+
+Every D-Day response includes the boolean `hidden`. New and existing schedules default to visible. Use bodyless `PATCH /ddays/{id}/hide` or `PATCH /ddays/{id}/show` to set the chosen state explicitly. Both return `204`, even if already in the requested state; repeating the same action does not change `updatedAt`. Explicit actions ensure a stale screen or retry cannot unintentionally reverse a choice, unlike a toggle. Normal name/date/recurrence write requests never change visibility.
+
+`GET /ddays?visibility=visible|hidden|all` defaults to `visible`. The selected filter applies in PostgreSQL before counting, paging, and decrypted name sorting. Invalid values return `400 INVALID_DDAY_VISIBILITY`. The owner can still read, edit and delete hidden schedules by ID; another user's ID returns the same `404` as a missing ID. Hidden single dates and every occurrence of a hidden recurring series are excluded from the monthly calendar.
+
+The additive V16 migration defaults existing rows to visible without rewriting their dates, recurrence or timestamps. Review the migration and update the production edge allowlist for `/ddays/{id}/hide` and `/ddays/{id}/show` before enabling the feature. An older application binary does not enforce hidden filtering, so after users hide schedules rollback must preserve the visibility behavior or disable schedule reads until a compatible binary is available.
 
 ### Recurring D-Days
 
@@ -242,7 +254,7 @@ POST creates the series. PUT/PATCH still accept the existing name/date form. Omi
 
 `year` is required, from 1900 through 2100. `month` is required, from 1 through 12. A missing or invalid value is `400` with `{"error":"..."}`.
 
-D-Days include single dates in the month and recurring occurrences within that month. They use the same item shape as one element of `GET /ddays` `content`; each occurrence repeats the series id, has its own occurrence `date` and derived `days`, and is sorted by date, creation time, then id. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
+D-Days include visible single dates in the month and visible recurring occurrences within that month. They use the same item shape as one element of `GET /ddays` `content`; each occurrence repeats the series id, has its own occurrence `date` and derived `days`, and is sorted by date, creation time, then id. Special days are every stored rest day, national holiday, and anniversary in that month, sorted by date. `isHoliday` is true when the day is a day off. `kind` is `rest`, `national`, or `anniversary`.
 
 ```json
 {
@@ -254,6 +266,7 @@ D-Days include single dates in the month and recurring occurrences within that m
       "name": "Trip",
       "date": "2026-12-25",
       "days": 25,
+      "hidden": false,
       "createdAt": "2026-11-30T08:55:00.123+09:00",
       "updatedAt": "2026-11-30T08:55:00.123+09:00"
     }

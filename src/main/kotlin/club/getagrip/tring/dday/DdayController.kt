@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.media.ArraySchema
 import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -73,11 +74,17 @@ class DdayController(
         )
         @RequestParam(name = "size", defaultValue = "20")
         size: Int,
+        @Parameter(
+            description = "Filter before counting, sorting, and pagination.",
+            schema = Schema(type = "string", allowableValues = ["visible", "hidden", "all"], defaultValue = "visible"),
+        )
+        @RequestParam(name = "visibility", required = false)
+        visibility: String?,
         request: WebRequest,
     ): DdayPageResponse {
         // List<String> would split "date,asc" on the comma. Raw values keep field and direction together.
         val sort = request.getParameterValues("sort")?.toList()
-        return ddays.list(page, size, sort)
+        return ddays.list(page, size, sort, visibility ?: "visible")
     }
 
     @GetMapping("/{id}")
@@ -108,6 +115,28 @@ class DdayController(
         @PathVariable id: UUID,
         @Valid @RequestBody request: DdayWriteRequest,
     ): DdayResponse = ddays.update(id, request)
+
+    @PatchMapping("/{id}/hide")
+    @Operation(summary = "Hide one of the signed-in user's D-Days")
+    @ApiResponse(responseCode = "204", description = "D-Day is hidden, including if already hidden.")
+    @SecurityRequirement(name = BEARER_SCHEME)
+    fun hide(
+        @PathVariable id: UUID,
+    ): ResponseEntity<Void> {
+        ddays.hide(id)
+        return ResponseEntity.noContent().build()
+    }
+
+    @PatchMapping("/{id}/show")
+    @Operation(summary = "Show one of the signed-in user's D-Days")
+    @ApiResponse(responseCode = "204", description = "D-Day is visible, including if already visible.")
+    @SecurityRequirement(name = BEARER_SCHEME)
+    fun show(
+        @PathVariable id: UUID,
+    ): ResponseEntity<Void> {
+        ddays.show(id)
+        return ResponseEntity.noContent().build()
+    }
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete one of the signed-in user's D-Days")
