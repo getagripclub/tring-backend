@@ -79,7 +79,10 @@ export function validate(pr, issue, links = []) {
   }
   const reference = resolveIssue(pr, links);
   if (reference.error) return reference.error;
-  if (!issue || issue.pull_request || issue.state !== 'open') return '같은 저장소의 열린 이슈를 연결하세요.';
+  if (!issue || issue.pull_request || issue.state !== 'open' ||
+      issue.number !== reference.number || issue.repository_url !== pr.base.repo.url) {
+    return '같은 저장소의 열린 이슈를 연결하세요.';
+  }
   const expected = checklist(issue.body);
   const actual = checklist(pr.body);
   if (!expected) return '이슈에 중복 없는 CP 번호와 요구사항 체크포인트를 작성하세요.';
@@ -241,7 +244,13 @@ export async function verify(request, event, env, { publishStatus = true, readLi
   let failed = false;
   for (const number of prs) {
     const pr = await request(`/pulls/${number}`);
-    if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) continue;
+    if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) {
+      if (input) {
+        console.error(`PR #${number}: Manual recheck requires an open, non-draft PR targeting main.`);
+        failed = true;
+      }
+      continue;
+    }
     const exempt = isDependabot(pr) || isHotfix(pr);
     let links = [];
     let linkError = false;

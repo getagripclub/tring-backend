@@ -18,9 +18,28 @@ git merge-base --is-ancestor "$before" "$target" || blocked 'before is not ances
 if git diff --quiet --no-ext-diff --no-textconv --no-renames "$before" "$target" -- \
     src/main/resources src/main/kotlin/club/getagrip/dday/time src/main/kotlin/club/getagrip/tring/time src/main/kotlin/club/getagrip/tring/database \
     compose.yml compose.pg-cron.yml Dockerfile.postgres-cron scripts/provision-db-roles.sql scripts/provision-db-roles.sh scripts/provision-refresh-token-cron.sql; then
-    printf 'automatic\n'
+    :
 else
     status=$?
     [[ "$status" == 1 ]] || blocked 'git diff failed'
     printf 'operator-required\n'
+    exit 0
+fi
+# These exact CI/policy/documentation files do not change a deployed application.
+# Everything else, including unknown paths and any mixed application changes,
+# remains eligible for the existing cumulative guard on the host.
+if git diff --quiet --no-ext-diff --no-textconv --no-renames "$before" "$target" -- . \
+    ':(top,exclude,literal).github/pull_request_template.md' \
+    ':(top,exclude,literal).github/workflows/pr-policy.yml' \
+    ':(top,exclude,literal).github/workflows/deploy.yml' \
+    ':(top,exclude,literal)docs/contributing.md' \
+    ':(top,exclude,literal)scripts/github-workflow.mjs' \
+    ':(top,exclude,literal)scripts/github-workflow.test.mjs' \
+    ':(top,exclude,literal)scripts/classify-production-deploy.sh' \
+    ':(top,exclude,literal)scripts/classify-production-deploy.test.py'; then
+    printf 'verification-only\n'
+else
+    status=$?
+    [[ "$status" == 1 ]] || blocked 'git diff failed'
+    printf 'automatic\n'
 fi

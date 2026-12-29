@@ -1,5 +1,6 @@
 """Read-only deployment classification over disposable Git histories."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,8 +28,8 @@ class ClassifyTest(unittest.TestCase):
         self.git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--no-gpg-sign","-qm","fixture change")
         return self.git("rev-parse","HEAD")
 
-    def run_classifier(self,before,target,ref="refs/heads/main"):
-        return subprocess.run(["bash",str(SCRIPT),ref,before,target],cwd=self.repo,capture_output=True,text=True)
+    def run_classifier(self,before,target,ref="refs/heads/main",env=None):
+        return subprocess.run(["bash",str(SCRIPT),ref,before,target],cwd=self.repo,capture_output=True,text=True,env=env)
 
     def test_ordinary_code(self):
         target=self.commit({"src/main/kotlin/Foo.kt":"ordinary"})
@@ -36,9 +37,73 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),"automatic")
 
+    def test_verification_only_exact_allowlist(self):
+        target=self.commit({
+            ".github/pull_request_template.md":"policy",
+            ".github/workflows/pr-policy.yml":"policy workflow",
+            ".github/workflows/deploy.yml":"classifier workflow",
+            "docs/contributing.md":"docs",
+            "scripts/github-workflow.mjs":"policy",
+            "scripts/github-workflow.test.mjs":"policy test",
+            "scripts/classify-production-deploy.sh":"classifier",
+            "scripts/classify-production-deploy.test.py":"classifier test",
+        })
+        result=self.run_classifier(self.base,target)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),"verification-only")
+        self.git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","--no-gpg-sign","-qm","empty")
+        empty=self.git("rev-parse","HEAD")
+        self.assertEqual(self.run_classifier(target,empty).stdout.strip(),"verification-only")
+
+    def test_policy_and_unknown_or_application_changes_remain_automatic(self):
+        for path in ("src/main/kotlin/Foo.kt","docs/contributing.md.extra","scripts/new-script.sh","README.md"):
+            before=self.git("rev-parse","HEAD")
+            target=self.commit({"scripts/github-workflow.mjs":path,path:"changed"})
+            result=self.run_classifier(before,target)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(result.stdout.strip(),"automatic")
+
+    def test_policy_deletion_and_rename_outside_allowlist(self):
+        before=self.commit({"scripts/github-workflow.mjs":"policy"})
+        path=self.repo/"scripts/github-workflow.mjs"
+        path.unlink()
+        target=self.commit({"docs/contributing.md":"docs"})
+        self.assertEqual(self.run_classifier(before,target).stdout.strip(),"verification-only")
+        before=self.commit({"scripts/github-workflow.mjs":"restored"})
+        path.rename(self.repo/"scripts/not-allowlisted.mjs")
+        target=self.commit({"docs/contributing.md":"rename"})
+        self.assertEqual(self.run_classifier(before,target).stdout.strip(),"automatic")
+        before=self.commit({"scripts/runtime.sh":"runtime"})
+        (self.repo/"scripts/runtime.sh").unlink()
+        target=self.commit({"docs/contributing.md":"delete"})
+        self.assertEqual(self.run_classifier(before,target).stdout.strip(),"automatic")
+
+    def test_git_diff_error_is_never_automatic_or_verification_only(self):
+        target=self.commit({"docs/contributing.md":"docs"})
+        with tempfile.TemporaryDirectory() as directory:
+            git=Path(directory)/"git"
+            git.write_text("""#!/bin/sh
+if [ "$1" = diff ]; then
+    if [ "$FAIL_DIFF" = protected ]; then exit 2; fi
+    case "$*" in
+        *'(top,exclude,literal)'*) exit 2 ;;
+    esac
+fi
+exec "$REAL_GIT" "$@"
+""")
+            git.chmod(0o755)
+            for stage in ("protected","remaining"):
+                env={**os.environ,"REAL_GIT":shutil.which("git"),"FAIL_DIFF":stage,
+                     "PATH":directory+os.pathsep+os.environ["PATH"]}
+                result=self.run_classifier(self.base,target,env=env)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(result.stdout,"")
+                self.assertIn("git diff failed",result.stderr)
+
     def test_protected_only_and_mixed(self):
         for files in ({"src/main/resources/db/migration/V13__fixture.sql":"SELECT 1"},
-                      {"compose.yml":"changed","src/main/kotlin/Foo.kt":"ordinary"}):
+                      {"compose.yml":"changed","src/main/kotlin/Foo.kt":"ordinary"},
+                      {"src/main/resources/protected.txt":"changed","docs/contributing.md":"policy"}):
             before=self.git("rev-parse","HEAD")
             target=self.commit(files)
             result=self.run_classifier(before,target)
@@ -69,6 +134,8 @@ class ClassifyTest(unittest.TestCase):
         self.assertIn("persist-credentials: false",classifier)
         self.assertIn("fetch-depth: 0",classifier)
         self.assertIn("operator-required",classifier)
+        self.assertIn("verification-only",classifier)
+        self.assertIn("needs: verify",classifier)
         self.assertIn("not deployed",classifier)
         self.assertIn("needs.classify.outputs.mode == 'automatic'",deploy)
         self.assertIn("needs: [verify, classify]",deploy)

@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chooseLabel, chooseMilestone, issueReference, readOfficialLinks, section, statusContext, triage, validate, verify } from './github-workflow.mjs';
 
-const repo = { full_name: 'team/tring' };
+const repo = { full_name: 'team/tring', url: 'https://api.github.test/repos/team/tring' };
 const base = { ref: 'main', repo };
 const linked = { number: 42, state: 'OPEN', repository: { nameWithOwner: repo.full_name } };
 const official = [linked];
 const issue = {
-  state: 'open',
+  state: 'open', number: 42, repository_url: repo.url,
   body: '### 요구사항 체크포인트\n\n- [ ] CP-1: 데이터가 유지된다.\n- [ ] CP-2: 테스트 통과',
 };
 const body = [
@@ -37,7 +37,10 @@ test('normal PR requires exactly one actual same-repository issue or an explicit
     assert.deepEqual(issueReference(pr.body), { number: 42, nonClosing });
     assert.equal(validate(pr, issue, links), null);
     assert.ok(validate(pr, issue, nonClosing ? official : []));
-    for (const invalid of [undefined, { ...issue, state: 'closed' }, { ...issue, pull_request: {} }]) {
+    for (const invalid of [
+      undefined, { ...issue, state: 'closed' }, { ...issue, pull_request: {} },
+      { ...issue, number: 43 }, { ...issue, repository_url: 'https://api.github.test/repos/other/repo' },
+    ]) {
       assert.ok(validate(pr, invalid, links));
     }
   }
@@ -269,6 +272,14 @@ test('manual recheck targets one PR, with global behavior retained for empty inp
   calls.length = 0;
   assert.equal(await verify(fake, { inputs: { pr_number: '' } }, env, { readLinks }), true);
   assert.ok(calls.some((path) => path.startsWith('/pulls?')));
+  for (const unavailable of [
+    request({ draft: true }), request({ state: 'closed' }), request({ base: { ...base, ref: 'feature' } }),
+  ]) {
+    const getPr = async (path) => { assert.equal(path, '/pulls/17'); return unavailable; };
+    assert.equal(await verify(getPr, { inputs: { pr_number: '17' } }, env, {
+      readLinks: () => assert.fail('Ineligible PR must not be checked'),
+    }), false);
+  }
   for (const pr_number of ['-17', '0', '17/../18', '9007199254740992']) {
     await assert.rejects(verify(() => assert.fail('No API calls expected'), { inputs: { pr_number } }, env), /Invalid PR number/);
   }
