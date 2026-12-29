@@ -48,6 +48,21 @@ class DdayTagRepository(
             .optional()
             .orElse(null)
 
+    // Plain MVCC read using the owner/name_hash unique index: do not take the
+    // competing tag's row lock while this transaction already holds its own.
+    internal fun existsOtherName(
+        owner: UUID,
+        id: UUID,
+        nameHash: ByteArray,
+    ): Boolean =
+        jdbc
+            .sql("SELECT EXISTS (SELECT 1 FROM dday_tag WHERE user_id = :owner AND name_hash = :hash AND id <> :id)")
+            .param("owner", owner)
+            .param("hash", nameHash)
+            .param("id", id)
+            .query(Boolean::class.java)
+            .single()
+
     internal fun insert(tag: StoredDdayTag) {
         jdbc
             .sql("INSERT INTO dday_tag (id, user_id, name_ciphertext, name_hash, color) VALUES (:id, :owner, :name, :hash, :color)")

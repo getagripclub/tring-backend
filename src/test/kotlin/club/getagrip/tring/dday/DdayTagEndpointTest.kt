@@ -6,10 +6,13 @@ import club.getagrip.tring.auth.oauthLoginJson
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.mockingDetails
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.util.UUID
@@ -21,6 +24,9 @@ import java.util.concurrent.TimeUnit
 class DdayTagEndpointTest(
     @Autowired private val jdbc: JdbcClient,
 ) {
+    @MockitoSpyBean
+    lateinit var tagRepository: DdayTagRepository
+
     @field:LocalServerPort
     var port: Int = 0
 
@@ -221,6 +227,56 @@ class DdayTagEndpointTest(
         val result = json(http.get("/dday-tags", owner.access), 200).first { it.path("id").asString() == a }
         assertThat(result.path("name").asString()).isEqualTo("combined")
         assertThat(result.path("color").asString()).isEqualTo("#010203")
+    }
+
+    @Test
+    fun `concurrent reciprocal renames reject both occupied names after locking separate rows`() {
+        val owner = login()
+        val a = createTag(owner, "a").path("id").asString()
+        val b = createTag(owner, "b").path("id").asString()
+        val ownerId =
+            jdbc
+                .sql("SELECT user_id FROM dday_tag WHERE id=:id")
+                .param("id", UUID.fromString(a))
+                .query(UUID::class.java)
+                .single()
+        // Both real SELECT FOR UPDATE calls must finish before either rename proceeds.
+        // This forces the former unique-index lock cycle instead of relying on scheduling.
+        val rowsLocked = CountDownLatch(2)
+        for (id in listOf(a, b)) {
+            doAnswer {
+                val tag = it.callRealMethod()
+                rowsLocked.countDown()
+                check(rowsLocked.await(5, TimeUnit.SECONDS))
+                tag
+            }.`when`(tagRepository).findOwned(ownerId, UUID.fromString(id))
+        }
+        val responses =
+            race(
+                { http.patch("/dday-tags/$a", """{"name":"b"}""", owner.access) },
+                { http.patch("/dday-tags/$b", """{"name":"a"}""", owner.access) },
+            )
+        assertThat(responses.map { it.status }).containsExactly(409, 409)
+        // A 409 returned by PostgreSQL after a write is not sufficient: the occupied
+        // target must be rejected before either unique-index UPDATE can be attempted.
+        assertThat(mockingDetails(tagRepository).invocations.none { it.method.name.startsWith("update") }).isTrue()
+        assertThat(names(json(http.get("/dday-tags", owner.access), 200))).containsExactly("a", "b")
+    }
+
+    @Test
+    fun `concurrent creation and rename to the same unused name allow exactly one winner`() {
+        val owner = login()
+        val existing = createTag(owner, "original").path("id").asString()
+        repeat(5) { attempt ->
+            val name = "target-$attempt"
+            val replies =
+                race(
+                    { http.post("/dday-tags", """{"name":"$name","color":"#ABCDEF"}""", owner.access) },
+                    { http.patch("/dday-tags/$existing", """{"name":"$name"}""", owner.access) },
+                )
+            assertThat(replies.map { it.status }).isIn(listOf(201, 409), listOf(409, 200))
+            assertThat(names(json(http.get("/dday-tags", owner.access), 200)).count { it == name }).isEqualTo(1)
+        }
     }
 
     @Test
