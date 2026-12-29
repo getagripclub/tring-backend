@@ -20,7 +20,7 @@ jobs:
     steps:
       # A normal PR job has no writable token or repository secrets for fork PRs.
       # Report via the native job result; do not POST a commit status.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Validate issue and checkpoints
@@ -39,7 +39,7 @@ jobs:
     steps:
       # Only trusted issue/manual events may publish an authoritative head status.
       # Never check out or execute PR code in this job.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
