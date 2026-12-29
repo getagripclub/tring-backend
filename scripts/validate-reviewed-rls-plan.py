@@ -12,7 +12,7 @@ import sys
 
 PHASE_ONE = '7007c462c1532fd7dfe72ef9db9980c950c86ca8'
 MIGRATIONS = (
-    "src/main/resources/db/migration/V13__current_account_withdrawal.sql",
+    "src/main/resources/db/migration/V13__app_user_withdrawal_rls.sql",
     "src/main/resources/db/migration/V14__dday_row_level_security.sql",
 )
 ALLOWED_GUARDED = {*MIGRATIONS, "src/main/kotlin/club/getagrip/tring/database/DatabaseMigration.kt"}

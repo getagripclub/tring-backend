@@ -19,7 +19,7 @@
 4. 같은 snapshot ID로 pg_dump -Fc --snapshot=<exported-id> --lock-wait-timeout=5s를 실행하고 스트림을 즉시 GPG symmetric AES256 암호화한다. pg_dumpall --roles-only 및 필요한 compose/app.env/pg-admin.env/리비전 설정도 각각 암호화한다. 원본 live row dump plaintext 파일을 만들지 않는다. pg_dump가 끝나면 snapshot 트랜잭션을 종료한다. SHA256SUMS를 고정 파일 목록에서 생성·검증하고 decrypt stream의 pg_restore -l로 아카이브 구조만 확인한다.
 5. 화면/네트워크에 민감 내용이 노출되지 않도록 임시 Docker 컨테이너(새 이름, 네트워크 none, publish 없음, live 데이터 볼륨 미연결, 리소스 상한), PostgreSQL 및 pg_cron 버전 동일, 별도 tmpfs/암호화 test volume만 사용한다. 고유 bootstrap 관리자 역할로 시작하고 PostgreSQL cron 실행을 비활성화한다(해당 image에서 지원하는 cron.launch_active_jobs=off를 SHOW로 확인하고 미지원/비활성 불확실 시 중지). 운영 role 정의는 격리 환경에만 decrypt stream으로 psql -v ON_ERROR_STOP=1 복원한다. 운영 암호/role hash를 출력하지 않는다. 원래 DB 소유자·ACL의 별도 DB를 만든 후 pg_restore --exit-on-error로 복원한다. 운영 DB 주소나 운영 OAuth/JWT/Discord 환경을 복구 컨테이너에 주지 않는다.
 6. 복원 DB에서 original migration owner로 같은 정규화 aggregate/query 실행, 원본 snapshot의 canonical JSON hash와 동일 여부를 비교한다. RLS/schema/policy/ACL/role flags/Flyway 및 데이터 건수와 형식별 건수가 일치해야 한다. keyring availability는 존재 여부만 기록하고 실제 데이터를 decrypt해 출력하지 않는다. RLS 활성 후 테스트 rehearsal은 별도 합성 fixture와 가짜 key/JWT로만 수행한다. dump/role/config archive SHA-256 및 aggregate digest, 복원 완료 UTC, elapsed seconds, 결과 및 NAS 또는 명시적 위험 수용 여부를 운영자에게 기록한다. test container와 임시 복원 volume은 식별자를 확인한 후 정리한다. 백업/키는 승인된 보존 정책에 따라 관리한다.
-7. 합성 fixture에서는 로컬 PG17의 제한 role pg_dump가 RLS 때문에 실패하고 non-superuser owner dump/empty DB restore가 성공함을 이미 검증했다. 이는 운영 dump 복원 대체물이 아니다. 실제 packaged phase2 migrate-db로 V14 격리 DB를 만들고 제한 role의 verify-db-runtime.sql, 실제 phase1/phase2 JAR startup/own CRUD/month/foreign 404까지 통과했다. 이 검증도 운영 데이터 접근이나 변경은 아니었다.
+7. 합성 fixture에서는 로컬 PG17의 제한 role pg_dump가 RLS 때문에 실패하고 non-superuser owner dump/empty DB restore가 성공함을 이미 검증했다. 이는 운영 dump 복원 대체물이 아니다. 실제 packaged phase2 migrate-db로 V14 격리 DB를 만들고 제한 role의 verify-db-runtime.sql 및 실제 phase1/phase2 JAR startup/인증·own CRUD/month/foreign 404·권한 검증을 수행한다. 이 검증도 운영 데이터 접근이나 변경은 아니었다.
 
 ## 3. root-owned reviewed manifest와 실행
 
@@ -33,7 +33,7 @@
       "ci_run": "<numeric successful CI run>",
       "changed_paths": ["<exact complete git diff path list>"],
       "sql_sha256": {
-        "src/main/resources/db/migration/V13__current_account_withdrawal.sql": "<64 lowercase hex>",
+        "src/main/resources/db/migration/V13__app_user_withdrawal_rls.sql": "<64 lowercase hex>",
         "src/main/resources/db/migration/V14__dday_row_level_security.sql": "<64 lowercase hex>"
       },
       "restore_evidence": {
@@ -48,5 +48,5 @@
 
 - manifest 검증은 현재→목표 및 정확한 standby SHA(둘 다 #76 phase1 이후 호환 조상), exact path set, 정확히 2개 SQL과 DatabaseMigration 변경만 guarded 경로에 허용하며 그 밖의 runtime/schema 변경을 거부한다. CI 성공 및 restore는 운영자 승인 증거이며 restore 완료 UTC는 2시간 이내만 허용한다. backup ID는 고정 디렉터리 내부이며 암호화 아카이브 hash 및 aggregate digest 파일과 일치해야 한다.
 - 자동 --apply와 SSH gate 권한은 그대로 유지한다. 신규 --apply-reviewed-rls <target SHA>는 운영자가 직접 root에서만 호출하며 정적 host 설정을 사용한다. normal deployment account는 호출할 수 없다. 동일 lock, pending marker, 양 슬롯별 승인 SHA 및 phase1 호환 조상, V12/role/legacy/backfill 및 공개 상태를 확인한다. 단계 2의 검증된 복구 아카이브와 별개로 변경 직전 추가 안전 dump를 생성 및 hash/archive verify한다. 장시간 지연이 있으면 새 preflight가 필요하다.
-- backup과 모든 preflight 후, pending marker 기록 및 root manifest를 <target>.used.json으로 이동해 1회 소모한 뒤에만 현재 검토 이미지의 --migrate-db를 restricted migration role로 실행한다. V14/owner/role/function/권한/policy metadata를 재확인한다. 활성 phase1 슬롯은 RLS 자체와 호환되지만 기존 탈퇴 direct-delete 결함이 남으므로 새 phase2 후보가 healthy일 때만 router를 전환한다.
-- migration 시작 전 실패는 live DB에 영향 없음. 불완전 backup/key는 삭제하지 말고 INCOMPLETE 표시 후 운영자가 확인한다. manifest 소모 전에는 새로운 backup/preflight 승인으로 재시도 가능하다. pending 또는 used manifest가 생성된 뒤에는 자동 재시도하지 않고 운영자 조사·승인한 forward recovery를 따른다. 실패하더라도 RLS를 끄거나 broad DELETE/BYPASSRLS를 부여하지 않는다. phase1으로 route 복구할 경우 일정은 동작하지만 탈퇴는 임시 제한 상태라는 사실을 고지한다. 운영 DB 자동 restore나 기존 marker 속이기는 금지한다.
+- backup과 모든 preflight 후, pending marker 기록 및 root manifest를 <target>.used.json으로 이동해 1회 소모한 뒤에만 현재 검토 이미지의 --migrate-db를 restricted migration role로 실행한다. V14/owner/role/app_user command policies/column grant/dday policy metadata를 재확인한다. 활성 phase1 슬롯은 RLS 자체와 호환되지만 탈퇴 UUID 바인딩이 없어 DELETE 0행으로 실패하므로 새 phase2 후보가 healthy일 때만 router를 전환한다.
+- migration 시작 전 실패는 live DB에 영향 없음. 불완전 backup/key는 삭제하지 말고 INCOMPLETE 표시 후 운영자가 확인한다. manifest 소모 전에는 새로운 backup/preflight 승인으로 재시도 가능하다. pending 또는 used manifest가 생성된 뒤에는 자동 재시도하지 않고 운영자 조사·승인한 forward recovery를 따른다. 실패하더라도 RLS를 끄거나 RLS 없는 broad DELETE/BYPASSRLS를 부여하지 않는다. phase1으로 route 복구할 경우 일정은 동작하지만 탈퇴 DELETE는 0행으로 실패한다. 이전 Apple 설정이 활성인 경우 기존 수행 순서가 DB 실패 전 제공자 revoke를 호출할 수 있으므로 탈퇴가 안전하게 차단되었다고 단정하지 않는다. phase2 이미지로 forward recovery를 우선하고 별도 방법/승인 없이 경로를 변경하지 않는다. 운영 DB 자동 restore나 기존 marker 속이기는 금지한다.

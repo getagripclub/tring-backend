@@ -162,10 +162,7 @@ class PostgresMigrationTest {
             FROM pg_policies WHERE schemaname = current_schema()
             UNION ALL
             SELECT concat_ws('|', 'rls', relname, relrowsecurity, relforcerowsecurity)
-            FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = 'dday'
-            UNION ALL
-            SELECT concat_ws('|', 'function', proname, prosecdef, proconfig, pg_get_functiondef(oid))
-            FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND proname = 'delete_current_account'
+            FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname IN ('dday','app_user')
             UNION ALL
             SELECT concat_ws('|', 'index', tablename, indexname, indexdef)
             FROM pg_indexes WHERE schemaname = current_schema() AND tablename <> 'flyway_schema_history'

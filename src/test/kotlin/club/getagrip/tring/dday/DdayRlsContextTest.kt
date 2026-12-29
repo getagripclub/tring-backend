@@ -233,41 +233,72 @@ class DdayRlsContextTest(
     }
 
     @Test
-    fun `withdrawal uses narrow function not direct DELETE and cascades only the authenticated account`() {
+    fun `account DELETE RLS restricts raw SQL and HTTP withdrawal to the authenticated owner`() {
         val owner = login()
         val other = login()
         val ownerDday = create(owner)
         val otherDday = create(other)
         val body = """{"provider":"google","token":"${owner.subject}"}"""
         val wrong = """{"provider":"google","token":"${other.subject}"}"""
-        assertThat(jdbc.sql("SELECT has_table_privilege(current_user, 'app_user', 'DELETE')").query(Boolean::class.java).single()).isFalse()
+
         assertThat(
             jdbc
                 .sql(
                     """
-                    SELECT has_function_privilege(current_user,'delete_current_account()','EXECUTE')
-                        AND p.prosecdef AND NOT (r.rolsuper OR r.rolbypassrls)
-                        AND p.proowner <> (SELECT oid FROM pg_roles WHERE rolname=current_user)
-                    FROM pg_proc p JOIN pg_roles r ON p.proowner=r.oid WHERE p.oid='delete_current_account()'::regprocedure
+                    SELECT has_table_privilege(current_user,'app_user','DELETE')
+                        AND NOT has_table_privilege(current_user,'app_user','UPDATE')
+                        AND has_column_privilege(current_user,'app_user','email','UPDATE')
+                        AND has_column_privilege(current_user,'app_user','nickname','UPDATE')
+                        AND NOT has_column_privilege(current_user,'app_user','id','UPDATE')
+                        AND NOT has_column_privilege(current_user,'app_user','created_at','UPDATE')
                     """.trimIndent(),
                 ).query(Boolean::class.java)
                 .single(),
         ).isTrue()
-        assertThatThrownBy { jdbc.sql("DELETE FROM app_user").update() }.isInstanceOf(DataAccessException::class.java)
-        assertThatThrownBy {
-            jdbc.sql("SELECT delete_current_account()").query(Int::class.java).single()
-        }.isInstanceOf(DataAccessException::class.java)
+        assertThat(jdbc.sql("DELETE FROM app_user").update()).isZero()
+        assertThatThrownBy { jdbc.sql("UPDATE app_user SET id=id").update() }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { jdbc.sql("UPDATE app_user SET created_at=created_at").update() }.isInstanceOf(DataAccessException::class.java)
+
+        authenticate(owner.id)
+        tx.executeWithoutResult { status ->
+            scope.bind()
+            // Auth SELECT is intentionally not owner-restricted, but DELETE must also pass its own policy.
+            assertThat(jdbc.sql("SELECT id FROM app_user").query(UUID::class.java).list()).containsExactlyInAnyOrder(owner.id, other.id)
+            assertThat(jdbc.sql("DELETE FROM app_user WHERE id=:id").param("id", other.id).update()).isZero()
+            assertThat(jdbc.sql("DELETE FROM app_user RETURNING id").query(UUID::class.java).list()).containsExactly(owner.id)
+            assertThat(jdbc.sql("SELECT id FROM app_user").query(UUID::class.java).list()).containsExactly(other.id)
+            assertThat(visible()).isEmpty()
+            status.setRollbackOnly()
+        }
+        SecurityContextHolder.clearContext()
+        assertThat(setting()).isEmpty()
+        assertThat(jdbc.sql("DELETE FROM app_user").update()).isZero()
         assertThatThrownBy {
             tx.executeWithoutResult {
                 jdbc.sql("SELECT set_config('app.user_id','invalid',true)").query(String::class.java).single()
-                jdbc.sql("SELECT delete_current_account()").query(Int::class.java).single()
+                jdbc.sql("DELETE FROM app_user").update()
             }
         }.isInstanceOf(DataAccessException::class.java)
+
+        // Existing pre-auth login/profile update and refresh obtain user row locks with only profile-column UPDATE.
+        val relogin = http.post("/auth/oauth/google", oauthLoginJson(owner.subject, "updated@example.invalid", "Updated"))
+        assertThat(relogin.status).isEqualTo(200)
+        assertThat(
+            mapper
+                .readTree(relogin.body)
+                .path("user")
+                .path("id")
+                .asString(),
+        ).isEqualTo(owner.id.toString())
+        assertThat(http.post("/auth/refresh", """{"refreshToken":"${owner.refresh}"}""").status).isEqualTo(200)
+        assertThat(http.get("/user", owner.access).body).contains("Updated")
         assertThat(http.deleteJson("/user", wrong, owner.access).status).isEqualTo(401)
         assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(200)
         assertThat(http.deleteJson("/user", body, owner.access).status).isEqualTo(204)
         assertThat(http.get("/ddays/$ownerDday", owner.access).status).isEqualTo(401)
         assertThat(http.get("/ddays/$otherDday", other.access).status).isEqualTo(200)
+        assertThat(setting()).isEmpty()
+        assertThat(jdbc.sql("DELETE FROM app_user").update()).isZero()
         fixture.admin { statement ->
             for (table in listOf("dday", "social_account", "login_session", "login_log", "refresh_token", "account_device")) {
                 statement.executeQuery("SELECT count(*) FROM $schema.$table WHERE user_id = '${owner.id}'").use {
@@ -426,14 +457,15 @@ private class RlsFixture : AutoCloseable {
                 statement.execute("ALTER TABLE $schema.$table OWNER TO $migrationRole")
             }
             statement.execute("ALTER TYPE $schema.device_platform OWNER TO $migrationRole")
-            statement.execute("ALTER FUNCTION $schema.delete_current_account() OWNER TO $migrationRole")
             statement.execute("GRANT USAGE ON SCHEMA $schema TO $role")
-            // Match current DatabaseMigration grants, intentionally leaving direct app_user DELETE forbidden.
+            // Match current DatabaseMigration grants, with command-specific RLS on account DELETE.
             statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON $schema.dday, $schema.holiday, $schema.refresh_token TO $role")
             statement.execute(
-                "GRANT SELECT, INSERT, UPDATE ON $schema.app_user, $schema.social_account, $schema.device, " +
+                "GRANT SELECT, INSERT, UPDATE ON $schema.social_account, $schema.device, " +
                     "$schema.account_device, $schema.login_session TO $role",
             )
+            statement.execute("GRANT SELECT, INSERT, DELETE ON $schema.app_user TO $role")
+            statement.execute("GRANT UPDATE (email, nickname) ON $schema.app_user TO $role")
             statement.execute("GRANT SELECT, INSERT ON $schema.login_log, $schema.admin_alert TO $role")
             statement.execute("GRANT UPDATE (delivery_status, finished_at) ON $schema.admin_alert TO $role")
             statement.execute("GRANT USAGE ON TYPE $schema.device_platform TO $role")

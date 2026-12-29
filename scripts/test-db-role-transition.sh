@@ -83,19 +83,19 @@ SELECT name FROM dday WHERE id = '33333333-3333-4333-8333-333333333333';
 ROLLBACK;
 SQL
 )" == 'legacy fixture' ]]
-# Even another role with schema usage cannot invoke the SECURITY DEFINER function.
+# An unrelated role with accidental table grants still has no RLS policies for app_user.
 admin_sql <<'SQL'
 CREATE ROLE tring_withdrawal_denied_fixture NOLOGIN NOSUPERUSER NOBYPASSRLS;
 GRANT USAGE ON SCHEMA public TO tring_withdrawal_denied_fixture;
+GRANT SELECT, DELETE ON public.app_user TO tring_withdrawal_denied_fixture;
 SET ROLE tring_withdrawal_denied_fixture;
-DO $$ BEGIN
-    BEGIN
-        PERFORM set_config('app.user_id','00000000-0000-0000-0000-000000000099',true);
-        PERFORM public.delete_current_account();
-        RAISE EXCEPTION 'Non-runtime role unexpectedly executed withdrawal';
-    EXCEPTION WHEN insufficient_privilege THEN
-        NULL;
-    END;
+DO $$
+DECLARE affected INTEGER;
+BEGIN
+    PERFORM set_config('app.user_id','11111111-1111-4111-8111-111111111111',true);
+    DELETE FROM public.app_user;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN RAISE EXCEPTION 'Non-runtime role unexpectedly deleted accounts'; END IF;
 END $$;
 RESET ROLE;
 DROP OWNED BY tring_withdrawal_denied_fixture;

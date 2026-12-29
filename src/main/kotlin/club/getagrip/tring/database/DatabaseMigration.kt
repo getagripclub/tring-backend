@@ -29,13 +29,14 @@ object DatabaseMigration {
                 statement.execute("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, tring_app")
                 statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.dday, public.holiday, public.refresh_token TO tring_app")
                 statement.execute(
-                    "GRANT SELECT, INSERT, UPDATE ON public.app_user, public.social_account, public.device, public.account_device, public.login_session TO tring_app",
+                    "GRANT SELECT, INSERT, UPDATE ON public.social_account, public.device, public.account_device, public.login_session TO tring_app",
                 )
+                statement.execute("REVOKE ALL (id, email, nickname, created_at) ON public.app_user FROM PUBLIC, tring_app")
+                statement.execute("GRANT SELECT, INSERT, DELETE ON public.app_user TO tring_app")
+                statement.execute("GRANT UPDATE (email, nickname) ON public.app_user TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.login_log TO tring_app")
                 statement.execute("GRANT USAGE ON TYPE public.device_platform TO tring_app")
                 statement.execute("GRANT SELECT ON public.flyway_schema_history TO tring_app")
-                statement.execute("REVOKE ALL ON FUNCTION public.delete_current_account() FROM PUBLIC, tring_app")
-                statement.execute("GRANT EXECUTE ON FUNCTION public.delete_current_account() TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.admin_alert TO tring_app")
                 statement.execute("GRANT UPDATE (delivery_status, finished_at) ON public.admin_alert TO tring_app")
             }

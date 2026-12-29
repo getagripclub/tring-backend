@@ -118,14 +118,20 @@ class AuthService(
             if (account?.userId != userId) {
                 throw InvalidOAuthTokenException()
             }
-            if (provider == OAuthProvider.APPLE) {
-                val code =
+            val appleCode =
+                if (provider == OAuthProvider.APPLE) {
                     request.appleAuthorizationCode?.trim()?.takeIf { it.isNotEmpty() }
                         ?: throw AppleAuthorizationCodeRequiredException()
-                appleRevocation.revoke(subject, code)
-            }
+                } else {
+                    null
+                }
             transactionScope.bind(userId)
-            check(users.deleteCurrentAccount() == 1)
+            check(users.delete(userId) == 1)
+            // Complete the scoped DELETE before provider revocation. If revocation fails, this
+            // transaction rolls back; a provider success cannot be made atomic with DB commit.
+            if (appleCode != null) {
+                appleRevocation.revoke(subject, appleCode)
+            }
         }
     }
 
