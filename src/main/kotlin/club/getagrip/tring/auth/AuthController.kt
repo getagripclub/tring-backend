@@ -9,18 +9,21 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
+@RequestMapping("/auth")
 @Tag(name = "Auth")
 class AuthController(
     private val authService: AuthService,
 ) {
-    @PostMapping("/auth/oauth/{provider}")
+    @PostMapping("/oauth/{provider}")
     @Operation(
         summary = "Exchange a provider token for a session",
         description =
@@ -59,7 +62,7 @@ class AuthController(
         return authService.loginWithProvider(resolved, request)
     }
 
-    @PostMapping("/auth/refresh")
+    @PostMapping("/refresh")
     @Operation(summary = "Rotate the refresh token and issue a new access token")
     @ApiResponses(
         value = [
@@ -72,7 +75,7 @@ class AuthController(
         @Valid @RequestBody request: RefreshTokenRequest,
     ): TokenResponse = authService.refresh(request.refreshToken)
 
-    @PostMapping("/auth/logout")
+    @PostMapping("/logout")
     @Operation(summary = "Revoke the presented login session")
     fun logout(
         @Valid @RequestBody request: RefreshTokenRequest,
@@ -83,12 +86,48 @@ class AuthController(
 }
 
 @RestController
+@RequestMapping("/user")
 @Tag(name = "Users")
 class UserController(
     private val authService: AuthService,
 ) {
-    @GetMapping("/users/me")
+    @GetMapping
     @Operation(summary = "Get the signed-in user")
+    @SecurityRequirement(name = BEARER_SCHEME)
+    fun me(): UserResponse = authService.currentUser()
+
+    @DeleteMapping
+    @Operation(
+        summary = "Permanently delete the signed-in user's account",
+        description =
+            "Reauthenticate with the same social account. Apple also requires a fresh authorization code. " +
+                "No recovery period; all account-owned data and sessions are removed. A subsequent signup creates a new account.",
+    )
+    @SecurityRequirement(name = BEARER_SCHEME)
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "204", description = "Account and owned data deleted."),
+            ApiResponse(responseCode = "400", description = "Invalid request or missing Apple authorization code."),
+            ApiResponse(responseCode = "401", description = "Session invalid, reauthentication failed, or previous deletion completed."),
+            ApiResponse(responseCode = "503", description = "Provider verification or revocation unavailable; account retained."),
+        ],
+    )
+    fun delete(
+        @Valid @RequestBody request: AccountDeletionRequest,
+    ): ResponseEntity<Void> {
+        authService.deleteCurrentUser(request)
+        return ResponseEntity.noContent().build()
+    }
+}
+
+@RestController
+@RequestMapping("/users/me")
+@Tag(name = "Users")
+class LegacyUserController(
+    private val authService: AuthService,
+) {
+    @GetMapping
+    @Operation(summary = "Get the signed-in user (deprecated)", description = "Use GET /user instead.", deprecated = true)
     @SecurityRequirement(name = BEARER_SCHEME)
     fun me(): UserResponse = authService.currentUser()
 }

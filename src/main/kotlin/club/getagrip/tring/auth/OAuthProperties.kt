@@ -6,6 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 class OAuthProperties {
     var googleClientIds: String = ""
     var appleClientIds: String = ""
+    var appleRevocationClientId: String = ""
+    var appleRevocationClientSecret: String = ""
     var kakaoClientIds: String = ""
     var naverClientIds: String = ""
 

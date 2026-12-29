@@ -22,6 +22,7 @@ class AuthService(
     private val oauthProperties: OAuthProperties,
     private val identities: OAuthIdentityVerifier,
     private val clock: StorageClock,
+    private val appleRevocation: AppleAccountRevocation,
     transactionManager: PlatformTransactionManager,
 ) {
     private val transactions = TransactionTemplate(transactionManager)
@@ -97,10 +98,39 @@ class AuthService(
         loginSessions.revoke(existing.userId, existing.familyId, now)
     }
 
-    fun authenticate(rawAccessToken: String): UUID? {
+    fun deleteCurrentUser(request: AccountDeletionRequest) {
+        val authentication = SecurityContextHolder.getContext().authentication
+        val userId = authentication?.principal as? UUID ?: throw AuthenticationRequiredException()
+        val sessionId = authentication.details as? UUID ?: throw AuthenticationRequiredException()
+        val provider = OAuthProvider.fromPath(request.provider) ?: throw UnsupportedOAuthProviderException()
+        if (!oauthProperties.isConfigured(provider)) {
+            throw OAuthProviderNotConfiguredException(provider)
+        }
+        val identity = verify(provider, OAuthLoginRequest(token = request.token, nonce = request.nonce))
+        val subject = oauthSubject(identity.providerUserId) ?: throw InvalidOAuthTokenException()
+        transactions.executeWithoutResult {
+            users.lockById(userId) ?: throw AuthenticationRequiredException()
+            if (!loginSessions.isActive(userId, sessionId, clock.instant())) {
+                throw AuthenticationRequiredException()
+            }
+            val account = socialAccounts.find(provider, subject)
+            if (account?.userId != userId) {
+                throw InvalidOAuthTokenException()
+            }
+            if (provider == OAuthProvider.APPLE) {
+                val code =
+                    request.appleAuthorizationCode?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: throw AppleAuthorizationCodeRequiredException()
+                appleRevocation.revoke(subject, code)
+            }
+            check(users.delete(userId) == 1)
+        }
+    }
+
+    fun authenticateIdentity(rawAccessToken: String): AccessTokenIdentity? {
         val identity = accessTokens.verify(rawAccessToken) ?: return null
-        return identity.userId.takeIf {
-            loginSessions.isActive(it, identity.sessionId, clock.instant())
+        return identity.takeIf {
+            loginSessions.isActive(it.userId, it.sessionId, clock.instant())
         }
     }
 

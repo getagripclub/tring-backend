@@ -41,6 +41,20 @@ data class OAuthLoginRequest(
     override fun toString(): String = "OAuthLoginRequest([redacted])"
 }
 
+data class AccountDeletionRequest(
+    @field:NotBlank
+    val provider: String = "",
+    @field:NotBlank
+    @field:Size(max = OAUTH_TOKEN_MAX_LENGTH)
+    val token: String = "",
+    @field:Size(max = OAUTH_NONCE_MAX_LENGTH)
+    val nonce: String? = null,
+    @field:Size(max = OAUTH_TOKEN_MAX_LENGTH)
+    val appleAuthorizationCode: String? = null,
+) {
+    override fun toString(): String = "AccountDeletionRequest([redacted])"
+}
+
 data class RefreshTokenRequest(
     @field:NotBlank(message = "is required")
     @field:Size(max = 512, message = "is invalid")

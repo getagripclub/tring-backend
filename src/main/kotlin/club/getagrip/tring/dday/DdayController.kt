@@ -18,24 +18,26 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.context.request.WebRequest
 import java.util.UUID
 
 @RestController
+@RequestMapping("/ddays")
 @Tag(name = "D-Days")
 class DdayController(
     private val ddays: DdayService,
 ) {
-    @PostMapping("/ddays")
+    @PostMapping
     @Operation(summary = "Create a D-Day for the signed-in user")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun create(
         @Valid @RequestBody request: DdayWriteRequest,
     ): ResponseEntity<DdayResponse> = ResponseEntity.status(HttpStatus.CREATED).body(ddays.create(request))
 
-    @GetMapping("/ddays")
+    @GetMapping
     @Operation(
         summary = "List one page of the signed-in user's D-Days",
         description =
@@ -75,14 +77,14 @@ class DdayController(
         return ddays.list(page, size, sort)
     }
 
-    @GetMapping("/ddays/{id}")
+    @GetMapping("/{id}")
     @Operation(summary = "Get one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun get(
         @PathVariable id: UUID,
     ): DdayResponse = ddays.get(id)
 
-    @PutMapping("/ddays/{id}")
+    @PutMapping("/{id}")
     @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun replace(
@@ -90,7 +92,7 @@ class DdayController(
         @Valid @RequestBody request: DdayWriteRequest,
     ): DdayResponse = ddays.update(id, request)
 
-    @PatchMapping("/ddays/{id}")
+    @PatchMapping("/{id}")
     @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun update(
@@ -98,7 +100,7 @@ class DdayController(
         @Valid @RequestBody request: DdayWriteRequest,
     ): DdayResponse = ddays.update(id, request)
 
-    @DeleteMapping("/ddays/{id}")
+    @DeleteMapping("/{id}")
     @Operation(summary = "Delete one of the signed-in user's D-Days")
     @SecurityRequirement(name = BEARER_SCHEME)
     fun delete(

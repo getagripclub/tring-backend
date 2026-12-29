@@ -45,6 +45,8 @@ class UserRepository(
             .optional()
             .orElse(null)
 
+    fun delete(id: UUID): Int = jdbc.sql("DELETE FROM app_user WHERE id = :id").param("id", id).update()
+
     fun insert(user: StoredUser) {
         jdbc
             .sql(

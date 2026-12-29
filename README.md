@@ -104,7 +104,9 @@ Clients sign in only with Google, Naver, Kakao, or Apple. There is no email and 
 | `POST` | `/auth/oauth/{provider}` | Public | Exchange a provider token for a session |
 | `POST` | `/auth/refresh` | Refresh token in the JSON body | Rotate the refresh token and issue a new access token |
 | `POST` | `/auth/logout` | Refresh token in the JSON body | Delete that refresh token |
-| `GET` | `/users/me` | `Authorization: Bearer` access JWT | Current user |
+| `GET` | `/user` | `Authorization: Bearer` access JWT | Current user |
+| `GET` | `/users/me` | `Authorization: Bearer` access JWT | Deprecated; same response as `GET /user` for existing clients |
+| `DELETE` | `/user` | `Authorization: Bearer` access JWT plus same social identity | Permanently delete current account |
 
 `provider` is `google`, `naver`, `kakao`, or `apple`, matched without case sensitivity. Any other value is `400` with `{"error":"Unsupported OAuth provider"}`.
 
@@ -317,7 +319,7 @@ export SPRING_PROFILES_ACTIVE=local
 - Scalar: http://localhost:8080/docs
 - OpenAPI: http://localhost:8080/v3/api-docs
 
-브라우저가 Basic 인증을 묻습니다. 스펙의 `bearer` 스킴은 사용자 access JWT입니다. Scalar에서 요청을 보낼 때 Authorize에 access token을 넣으면 `/users/me`, `/ddays`, `/schedules`를 호출할 수 있고, `ADMIN_API_TOKEN`을 넣으면 `/admin/holidays/sync`를 호출할 수 있습니다. 문서 화면의 Basic 인증은 이 API 호출의 인증이 아닙니다.
+브라우저가 Basic 인증을 묻습니다. 스펙의 `bearer` 스킴은 사용자 access JWT입니다. Scalar에서 요청을 보낼 때 Authorize에 access token을 넣으면 `/user`, `/ddays`, `/schedules`를 호출할 수 있고, `ADMIN_API_TOKEN`을 넣으면 `/admin/holidays/sync`를 호출할 수 있습니다. 문서 화면의 Basic 인증은 이 API 호출의 인증이 아닙니다.
 
 ## Build
 
@@ -344,3 +346,20 @@ YAML과 SQL은 줄 끝 공백과 파일 끝 개행만 맞춥니다. Markdown은 
 ```
 
 `spotlessCheck`는 포맷이 어긋나면 실패합니다. CI도 테스트 전에 이 태스크를 실행합니다.
+
+
+### Account withdrawal
+
+`DELETE /user` requires an active bearer session and reauthentication with the same social identity. Send a JSON body with `provider`, `token` (the same provider token format as login), and optional `nonce`. Obtain a new provider credential through an explicit sign-in prompt rather than using a saved credential. For Apple, additionally supply a fresh native `appleAuthorizationCode`; the backend exchanges this code, verifies its identity matches the user, and revokes its provider refresh token before deleting the account.
+
+A successful response is `204 No Content`. Missing authentication, a mismatched provider identity, an invalid credential, or a retry using a deleted account's token returns `401`. Missing Apple code returns `400`. Provider outage or missing Apple revocation configuration returns `503`; retry with a fresh authorization code. If revocation succeeds but the database transaction fails, the account remains and the user must reauthenticate with a new code. Client applications must not treat a network failure or any non-204 response as confirmed deletion.
+
+Account withdrawal is irreversible. The database deletes the account, social identity, personal D-Days, account-device links, login logs, sessions and refresh tokens atomically through foreign keys. Devices are independent installation records and shared installations are preserved; inactive installations expire under the existing 90-day cleanup policy. Public holidays and other users' records remain. Re-registration creates an unrelated new account. Historical encrypted backups may retain deleted data until the backup retention period expires; restoration procedures must prevent resurrecting deleted accounts. Backup retention and restore handling need an operational policy before launch. Separately confirm any mandatory legal retention policy before enabling account withdrawal; account-linked login logs are removed by this implementation.
+
+Set `OAUTH_APPLE_REVOCATION_CLIENT_ID` to the allowed native Apple client ID and `OAUTH_APPLE_REVOCATION_CLIENT_SECRET` to its current Apple-signed client-secret JWT in server secrets only. Rotate before expiration. The native Apple authorization code is supported; web redirect-based Apple authorization is not yet supported by this endpoint. See [Apple token revocation](https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens).
+
+Before release, arrange a verified support-assisted deletion path for users unable to complete Apple reauthorization (for example, an unavailable or revoked Apple sign-in). It must not turn a token-revocation outage into indefinite retention; manual provider revocation and separately verified account removal may be required. This fallback is not implemented by this API.
+
+Client follow-up (tring-front #20): show an explicit irreversible confirmation separate from logout, obtain the provider credential in native code, submit the DELETE request with bearer token and JSON body, and disable duplicate submission. Do not pass provider credentials into the WebView. On confirmed 204, clear token storage, local schedules, WebView/query caches and navigation history, and discard late responses from the old account. A 401 after an ambiguous transport failure indicates the old session is invalid, not proof of deletion; clear the session and present a support/retry path. Server-side verification checks credential validity and identity; for non-Apple providers the server cannot universally attest that a fresh interactive sign-in occurred, so the client must prompt rather than reuse a stored provider token.
+
+The existing mobile main branch calls `GET /users/me`; that route remains available as a deprecated read-only alias. New clients use `GET /user`. There is no legacy DELETE alias because no deletion endpoint was released. The mobile/native bridge also needs to permit the new DELETE route with its reauthentication body; existing D-Day deletion handling alone is insufficient.

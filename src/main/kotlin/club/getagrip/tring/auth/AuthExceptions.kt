@@ -45,6 +45,12 @@ internal class InvalidOAuthTokenException :
         "INVALID_OAUTH_TOKEN",
     )
 
+internal class AppleAuthorizationCodeRequiredException :
+    ApiException(HttpStatus.BAD_REQUEST, "Apple authorization code is required", "APPLE_AUTHORIZATION_CODE_REQUIRED")
+
+internal class AppleRevocationUnavailableException :
+    ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Apple account revocation is unavailable", "APPLE_REVOCATION_UNAVAILABLE")
+
 internal class InvalidRefreshTokenException :
     ApiException(
         HttpStatus.UNAUTHORIZED,

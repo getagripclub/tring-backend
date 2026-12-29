@@ -48,6 +48,65 @@ class ApiDocsLocalProfileTest {
         assertThat(scheme.path("type").asString()).isEqualTo("http")
         assertThat(scheme.path("scheme").asString()).isEqualTo("bearer")
         assertThat(scheme.path("bearerFormat").asString()).isEqualTo("JWT")
+        val paths = root.path("paths")
+        val expectedMethods =
+            mapOf(
+                "/ping" to setOf("get"),
+                "/auth/oauth/{provider}" to setOf("post"),
+                "/auth/refresh" to setOf("post"),
+                "/auth/logout" to setOf("post"),
+                "/user" to setOf("get", "delete"),
+                "/users/me" to setOf("get"),
+                "/ddays" to setOf("get", "post"),
+                "/ddays/{id}" to setOf("get", "put", "patch", "delete"),
+                "/holidays" to setOf("get"),
+                "/admin/holidays/sync" to setOf("post"),
+                "/schedules" to setOf("get"),
+            )
+        assertThat(paths.size()).isEqualTo(expectedMethods.size)
+        for ((path, methods) in expectedMethods) {
+            val item = paths.path(path)
+            assertThat(item.isObject).describedAs(path).isTrue()
+            assertThat(item.size()).describedAs(path).isEqualTo(methods.size)
+            for (method in methods) {
+                assertThat(item.path(method).isObject).describedAs("$method $path").isTrue()
+            }
+        }
+        assertThat(
+            paths
+                .path("/user")
+                .path("delete")
+                .path("security")
+                .toString(),
+        ).contains("bearer")
+        assertThat(
+            paths
+                .path("/user")
+                .path("delete")
+                .path("responses")
+                .has("204"),
+        ).isTrue()
+        assertThat(
+            paths
+                .path("/users/me")
+                .path("get")
+                .path("deprecated")
+                .asBoolean(),
+        ).isTrue()
+        assertThat(
+            paths
+                .path("/user")
+                .path("get")
+                .path("deprecated")
+                .asBoolean(),
+        ).isFalse()
+        assertThat(
+            paths
+                .path("/user")
+                .path("get")
+                .path("security")
+                .toString(),
+        ).contains("bearer")
         val oauth = root.path("paths").path("/auth/oauth/{provider}").path("post")
         assertThat(oauth.isObject).isTrue()
         assertThat(oauth.path("description").asString()).contains("id_token").contains("access_token")
