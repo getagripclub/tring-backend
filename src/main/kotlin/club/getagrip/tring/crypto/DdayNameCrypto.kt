@@ -25,23 +25,45 @@ class DdayNameCrypto internal constructor(
         userId: UUID,
         id: UUID,
         name: String,
-    ): String =
-        safely {
-            val bytes = name.toByteArray(Charsets.UTF_8)
-            try {
-                Base64.getEncoder().encodeToString(aead.encrypt(bytes, aad(userId, id)))
-            } finally {
-                bytes.fill(0)
-            }
-        }
+    ): String = encryptName(name, aad(userId, id))
 
     fun decrypt(
         userId: UUID,
         id: UUID,
         ciphertext: String,
+    ): String = decryptName(ciphertext, aad(userId, id))
+
+    fun encryptTagName(
+        userId: UUID,
+        tagId: UUID,
+        name: String,
+    ): String = encryptName(name, tagAad(userId, tagId))
+
+    fun decryptTagName(
+        userId: UUID,
+        tagId: UUID,
+        ciphertext: String,
+    ): String = decryptName(ciphertext, tagAad(userId, tagId))
+
+    private fun encryptName(
+        name: String,
+        associatedData: ByteArray,
     ): String =
         safely {
-            val bytes = aead.decrypt(Base64.getDecoder().decode(ciphertext), aad(userId, id))
+            val bytes = name.toByteArray(Charsets.UTF_8)
+            try {
+                Base64.getEncoder().encodeToString(aead.encrypt(bytes, associatedData))
+            } finally {
+                bytes.fill(0)
+            }
+        }
+
+    private fun decryptName(
+        ciphertext: String,
+        associatedData: ByteArray,
+    ): String =
+        safely {
+            val bytes = aead.decrypt(Base64.getDecoder().decode(ciphertext), associatedData)
             try {
                 bytes.toString(Charsets.UTF_8)
             } finally {
@@ -53,6 +75,11 @@ class DdayNameCrypto internal constructor(
         userId: UUID,
         id: UUID,
     ): ByteArray = "tring:dday:name:v1:$userId:$id".toByteArray(Charsets.UTF_8)
+
+    private fun tagAad(
+        userId: UUID,
+        tagId: UUID,
+    ): ByteArray = "tring:dday-tag:name:v1:$userId:$tagId".toByteArray(Charsets.UTF_8)
 
     private inline fun <T> safely(operation: () -> T): T =
         try {

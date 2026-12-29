@@ -64,6 +64,7 @@ class DdayService(
         size: Int,
         sort: List<String>?,
         visibility: String = "visible",
+        tagId: UUID? = null,
     ): DdayPageResponse {
         val index = requirePage(page)
         val pageSize = requirePageSize(size)
@@ -75,7 +76,7 @@ class DdayService(
         val (total, content) =
             if (orders.any { it.field == DdaySortField.NAME }) {
                 // Sort the complete bounded owned set BEFORE pagination. Never sort ciphertext.
-                val candidates = ddays.listOwned(userId, emptyList(), NAME_SORT_MAX + 1, 0, filter)
+                val candidates = ddays.listOwned(userId, emptyList(), NAME_SORT_MAX + 1, 0, filter, tagId)
                 if (candidates.size > NAME_SORT_MAX) {
                     throw DdayNameSortLimitException()
                 }
@@ -83,7 +84,8 @@ class DdayService(
                 val from = offset.coerceAtMost(sorted.size.toLong()).toInt()
                 candidates.size.toLong() to sorted.subList(from, minOf(from + pageSize, sorted.size))
             } else {
-                ddays.countOwned(userId, filter) to ddays.listOwned(userId, orders, pageSize, offset, filter).map { toResponse(it, today) }
+                ddays.countOwned(userId, filter, tagId) to
+                    ddays.listOwned(userId, orders, pageSize, offset, filter, tagId).map { toResponse(it, today) }
             }
         val totalPages = if (total == 0L) 0 else ((total + pageSize - 1) / pageSize).toInt()
         return DdayPageResponse(

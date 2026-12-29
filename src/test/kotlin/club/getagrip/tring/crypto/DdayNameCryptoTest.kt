@@ -46,6 +46,27 @@ class DdayNameCryptoTest {
     }
 
     @Test
+    fun `tag name ciphertext has its own AAD domain and survives retained key rotation`() {
+        val old = DdayNameCrypto.fromKeyring(a)
+        val name = "private tag"
+        val encrypted = old.encryptTagName(user, id, name)
+        assertThat(encrypted).doesNotContain(name).isNotEqualTo(old.encryptTagName(user, id, name))
+        assertThatThrownBy { old.decrypt(user, id, encrypted) }.isInstanceOf(DdayCryptoException::class.java)
+        assertThatThrownBy { old.decryptTagName(user, id, old.encrypt(user, id, name)) }.isInstanceOf(DdayCryptoException::class.java)
+        assertThatThrownBy { old.decryptTagName(UUID.randomUUID(), id, encrypted) }.isInstanceOf(DdayCryptoException::class.java)
+        assertThatThrownBy { old.decryptTagName(user, UUID.randomUUID(), encrypted) }.isInstanceOf(DdayCryptoException::class.java)
+        val bytes = Base64.getDecoder().decode(encrypted)
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        assertThatThrownBy { old.decryptTagName(user, id, Base64.getEncoder().encodeToString(bytes)) }
+            .isInstanceOf(DdayCryptoException::class.java)
+            .hasMessageNotContaining(name)
+        val rotated = DdayNameCrypto.fromKeyring("$b,$a")
+        assertThat(rotated.decryptTagName(user, id, encrypted)).isEqualTo(name)
+        assertThat(DdayNameCrypto.fromKeyring("$a,$b").decryptTagName(user, id, rotated.encryptTagName(user, id, name)))
+            .isEqualTo(name)
+    }
+
+    @Test
     fun `missing invalid and duplicate key configurations fail closed without showing secret`() {
         for (invalid in listOf("", "invalid-key-canary", "$a,$a", "$a,2:" + "ab".repeat(32), "2147483648:" + "cd".repeat(32))) {
             assertThatThrownBy { DdayNameCrypto.fromKeyring(invalid) }

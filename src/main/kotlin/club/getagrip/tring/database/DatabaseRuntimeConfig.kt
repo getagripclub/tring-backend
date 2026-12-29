@@ -1,5 +1,6 @@
 package club.getagrip.tring.database
 
+import club.getagrip.tring.crypto.DdayTagNameIndex
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -8,7 +9,10 @@ import javax.sql.DataSource
 @Configuration
 class DatabaseRuntimeConfig {
     @Bean
-    fun validateDatabase(dataSource: DataSource): FlywayMigrationStrategy =
+    fun validateDatabase(
+        dataSource: DataSource,
+        nameIndex: DdayTagNameIndex,
+    ): FlywayMigrationStrategy =
         FlywayMigrationStrategy { flyway ->
             dataSource.connection.use { connection ->
                 requireRole(connection, "tring_app")
@@ -34,5 +38,6 @@ class DatabaseRuntimeConfig {
             // Never migrate from a long-running HTTP process.
             flyway.validate()
             check(flyway.info().pending().isEmpty()) { "Database migration must finish before starting the application" }
+            verifyTagNameIndexKey(dataSource, nameIndex.keyMarker())
         }
 }
