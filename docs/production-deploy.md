@@ -22,6 +22,10 @@ OCI PostgreSQL 배포 디렉터리의 `app.env`에 `TRING_DISCORD_ERROR_WEBHOOK_
 ## GitHub Actions OCI 자동 배포
 
 - `main` push (또는 main에서 수동 실행)만 `Deploy backend to OCI`를 시작한다. PR CI와 배포를 분리하고 같은 전체 CI를 main SHA에서 다시 통과시킨 뒤에만 배포한다. 배포는 직렬화하며 실행 중인 배포는 취소하지 않는다. 오래된 대기 실행은 최신 main을 덮어쓰지 않는다.
+
+- main push는 verify 후 exact before/target commit diff를 분류한다. 보호 schema/runtime 경로 변경이 포함되면 operator-required 요약을 기록하고 SSH deploy job을 건너뛴다. 이 경우 workflow의 성공은 verify 성공만 의미하며 운영 배포 성공이 아니다. 운영 자동 배포 성공은 deploy job의 실제 성공과 활성 revision/API를 함께 확인한다.
+- 일반 변경의 수동 재실행(workflow_dispatch)은 base_sha 입력에 배포 상태로 확인한 이전 main SHA를 제공한다. full-history에서 target의 조상이 아닌 값이나 누락·동일 SHA는 fail-closed 처리한다. 이미 해당 target이 운영에 있으면 status/health를 확인하며 다시 적용하지 않는다. 누적 미배포 보호 변경은 자동 CD 분류를 통과하더라도 호스트 Guard가 막는다. 보호 변경 재시도는 일반 수동 deploy가 아니라 별도 승인된 operator migration 절차만 사용한다.
+
 - `tring-production` GitHub Environment는 main 브랜치만 허용한다. 시크릿: `TRING_DEPLOY_SSH_KEY`, `TRING_DEPLOY_KNOWN_HOSTS`. 환경 변수: `TRING_DEPLOY_HOST`, `TRING_DEPLOY_USER`. 키는 전용 계정용으로 생성하며 기존 운영 SSH 키를 저장하지 않는다. 호스트 키는 사전에 검증한 공개키로 고정한다. DB, JWT, 암호화 키는 OCI에만 유지한다.
 - OCI의 `tring-deploy`는 Docker/Sudo 관리자 그룹에 포함하지 않고, authorized_keys의 `restrict,command=...`로 쉘·포워딩·PTY를 차단한다. 운영자가 검토하여 설치한 root 소유 게이트/runner만 호출하고, runner는 `status` 또는 정확히 40자리 SHA를 받은 경우에만 고정된 배포 스크립트를 실행한다. 운영 스크립트는 저장소에서 내려받은 임의의 쉘 파일을 호스트에서 실행하지 않는다. 경로와 sudoers는 운영자가 별도 검토한다.
 - `scripts/deploy-oci-release.sh`는 기존 운영 컨테이너와 스키마를 확인하며, main 최신 SHA를 빌드한다. DB 컨테이너/볼륨은 유지하고 앱만 교체한다. 새 앱의 HTTP 및 인증 거부 상태가 정상일 때만 릴리스 마커를 갱신한다. 실패 시 이전 앱을 복원하고 DB는 자동 복구하지 않는다.

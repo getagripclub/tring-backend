@@ -43,12 +43,12 @@ jobs:
         run: |
           set -euo pipefail
           if ! mode=$(bash scripts/classify-production-deploy.sh "$GITHUB_REF" "$BASE_SHA" "$GITHUB_SHA"); then
-            printf '## Deployment blocked\nNo SSH deployment was attempted: missing or inconsistent revision history. Operator review required. This revision is **not deployed**.\n' >> "$GITHUB_STEP_SUMMARY"
+            printf '## Deployment blocked\nNo SSH deployment was attempted: missing or inconsistent revision history. Operator review required. This run has **not deployed** this revision.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           if [[ "$mode" == operator-required ]]; then
-            printf '## Verified, operator migration required\nProtected schema/runtime changes detected. Automatic SSH deploy is skipped; this revision is **not deployed**. Use the separately approved migration procedure only.\n' >> "$GITHUB_STEP_SUMMARY"
+            printf '## Verified, operator migration required\nProtected schema/runtime changes detected. Automatic SSH deploy is skipped; this run has **not deployed** this revision. Use the separately approved migration procedure only.\n' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$mode" == automatic ]]; then
             printf '## Eligible for automatic deployment\nNo protected changes in this main push. The host still enforces its cumulative guard before deploying.\n' >> "$GITHUB_STEP_SUMMARY"
           else
