@@ -5,6 +5,8 @@ import club.getagrip.tring.time.utcInstant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
+import java.sql.Types
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -17,6 +19,7 @@ data class StoredDday(
     val date: LocalDate,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val recurrence: DdayRecurrence? = null,
 ) {
     override fun toString(): String = "StoredDday([redacted])"
 }
@@ -30,8 +33,11 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                INSERT INTO dday (id, user_id, name, name_format, target_date, created_at, updated_at)
-                VALUES (:id, :userId, :name, :nameFormat, :targetDate, :createdAt, :updatedAt)
+                INSERT INTO dday (id, user_id, name, name_format, target_date, created_at, updated_at,
+                                  repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
+                                  repeat_month, repeat_start, repeat_end)
+                VALUES (:id, :userId, :name, :nameFormat, :targetDate, :createdAt, :updatedAt,
+                        :frequency, :interval, :weekdays, :day, :ordinal, :weekday, :month, :start, :end)
                 """.trimIndent(),
             ).param("id", dday.id)
             .param("userId", dday.userId)
@@ -40,19 +46,24 @@ class DdayRepository(
             .param("targetDate", dday.date)
             .param("createdAt", instants.bind(dday.createdAt))
             .param("updatedAt", instants.bind(dday.updatedAt))
+            .bindRecurrence(dday.recurrence)
             .update()
     }
 
     fun findOwned(
         id: UUID,
         userId: UUID,
+        lock: Boolean = false,
     ): StoredDday? =
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                       repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
+                       repeat_month, repeat_start, repeat_end
                 FROM dday
                 WHERE id = :id AND user_id = :userId
+                ${if (lock) "FOR UPDATE" else ""}
                 """.trimIndent(),
             ).param("id", id)
             .param("userId", userId)
@@ -77,7 +88,9 @@ class DdayRepository(
         return jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                       repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
+                       repeat_month, repeat_start, repeat_end
                 FROM dday
                 WHERE user_id = :userId
                 ORDER BY $orderBy
@@ -98,10 +111,15 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                       repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
+                       repeat_month, repeat_start, repeat_end
                 FROM dday
                 WHERE user_id = :userId
-                  AND target_date BETWEEN :from AND :to
+                  AND ((repeat_frequency IS NULL AND target_date BETWEEN :from AND :to)
+                    OR (repeat_frequency IS NOT NULL
+                        AND (repeat_start IS NULL OR repeat_start <= :to)
+                        AND (repeat_end IS NULL OR repeat_end >= :from)))
                 ORDER BY target_date ASC, created_at ASC, id ASC
                 """.trimIndent(),
             ).param("userId", userId)
@@ -110,13 +128,27 @@ class DdayRepository(
             .query { rs, _ -> rs.toDday() }
             .list()
 
-    fun update(dday: StoredDday): Boolean {
-        val rows =
+    fun update(
+        dday: StoredDday,
+        recurrenceSpecified: Boolean,
+    ): Boolean {
+        val recurrenceUpdate =
+            if (recurrenceSpecified) {
+                """
+                , repeat_frequency = :frequency, repeat_interval = :interval, repeat_weekdays = :weekdays,
+                repeat_day = :day, repeat_ordinal = :ordinal, repeat_weekday = :weekday,
+                repeat_month = :month, repeat_start = :start, repeat_end = :end
+                """.trimIndent()
+            } else {
+                ""
+            }
+        val statement =
             jdbc
                 .sql(
                     """
                     UPDATE dday
                     SET name = :name, name_format = :nameFormat, target_date = :targetDate, updated_at = :updatedAt
+                    $recurrenceUpdate
                     WHERE id = :id AND user_id = :userId
                     """.trimIndent(),
                 ).param("id", dday.id)
@@ -125,8 +157,7 @@ class DdayRepository(
                 .param("nameFormat", dday.nameFormat)
                 .param("targetDate", dday.date)
                 .param("updatedAt", instants.bind(dday.updatedAt))
-                .update()
-        return rows == 1
+        return (if (recurrenceSpecified) statement.bindRecurrence(dday.recurrence) else statement).update() == 1
     }
 
     fun deleteOwned(
@@ -150,7 +181,9 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at,
+                       repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
+                       repeat_month, repeat_start, repeat_end
                 FROM dday WHERE name_format = 0
                 ORDER BY id LIMIT :limit FOR UPDATE SKIP LOCKED
                 """.trimIndent(),
@@ -168,6 +201,35 @@ class DdayRepository(
             .param("id", id)
             .update() == 1
 
+    private fun JdbcClient.StatementSpec.bindRecurrence(rule: DdayRecurrence?): JdbcClient.StatementSpec =
+        param("frequency", rule?.frequency?.name, Types.VARCHAR)
+            .param("interval", rule?.interval, Types.SMALLINT)
+            .param("weekdays", rule?.weekdays?.sumOf { 1 shl (it.value - 1) }, Types.SMALLINT)
+            .param("day", rule?.dayOfMonth, Types.SMALLINT)
+            .param("ordinal", rule?.ordinal, Types.SMALLINT)
+            .param("weekday", rule?.weekday?.value, Types.SMALLINT)
+            .param("month", rule?.month, Types.SMALLINT)
+            .param("start", rule?.startDate, Types.DATE)
+            .param("end", rule?.endDate, Types.DATE)
+
+    private fun ResultSet.intOrNull(column: String): Int? = getInt(column).let { if (wasNull()) null else it }
+
+    private fun ResultSet.toRecurrence(): DdayRecurrence? {
+        val frequency = getString("repeat_frequency") ?: return null
+        val mask = intOrNull("repeat_weekdays")
+        return DdayRecurrence(
+            frequency = RecurrenceFrequency.valueOf(frequency),
+            interval = intOrNull("repeat_interval"),
+            weekdays = mask?.let { bits -> DayOfWeek.entries.filter { bits and (1 shl (it.value - 1)) != 0 }.toSet() },
+            dayOfMonth = intOrNull("repeat_day"),
+            ordinal = intOrNull("repeat_ordinal"),
+            weekday = intOrNull("repeat_weekday")?.let(DayOfWeek::of),
+            month = intOrNull("repeat_month"),
+            startDate = getObject("repeat_start", LocalDate::class.java),
+            endDate = getObject("repeat_end", LocalDate::class.java),
+        )
+    }
+
     private fun ResultSet.toDday(): StoredDday =
         StoredDday(
             id = getObject("id", UUID::class.java),
@@ -177,5 +239,6 @@ class DdayRepository(
             date = getObject("target_date", LocalDate::class.java),
             createdAt = utcInstant("created_at"),
             updatedAt = utcInstant("updated_at"),
+            recurrence = toRecurrence(),
         )
 }

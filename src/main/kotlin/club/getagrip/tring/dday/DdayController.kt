@@ -31,7 +31,10 @@ class DdayController(
     private val ddays: DdayService,
 ) {
     @PostMapping
-    @Operation(summary = "Create a D-Day for the signed-in user")
+    @Operation(
+        summary = "Create a D-Day for the signed-in user",
+        description = "Optional recurrence defines a series. Without a recurrence, the D-Day is a single date.",
+    )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun create(
         @Valid @RequestBody request: DdayWriteRequest,
@@ -85,7 +88,10 @@ class DdayController(
     ): DdayResponse = ddays.get(id)
 
     @PutMapping("/{id}")
-    @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
+    @Operation(
+        summary = "Replace the name and date of one of the signed-in user's D-Days",
+        description = "Omit recurrence to preserve it, send a new rule to replace it, or send null to remove it.",
+    )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun replace(
         @PathVariable id: UUID,
@@ -93,7 +99,10 @@ class DdayController(
     ): DdayResponse = ddays.update(id, request)
 
     @PatchMapping("/{id}")
-    @Operation(summary = "Replace the name and date of one of the signed-in user's D-Days")
+    @Operation(
+        summary = "Replace the name and date of one of the signed-in user's D-Days",
+        description = "Omit recurrence to preserve it, send a new rule to replace it, or send null to remove it.",
+    )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun update(
         @PathVariable id: UUID,
