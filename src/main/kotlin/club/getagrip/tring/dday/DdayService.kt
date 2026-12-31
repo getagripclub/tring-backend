@@ -3,6 +3,7 @@ package club.getagrip.tring.dday
 import club.getagrip.tring.auth.AuthenticationRequiredException
 import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
+import club.getagrip.tring.notification.PushQueueRepository
 import club.getagrip.tring.time.StorageClock
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
@@ -24,6 +25,7 @@ class DdayService(
     @Qualifier("holidayClock") private val calendar: Clock,
     private val clock: StorageClock,
     private val crypto: DdayNameCrypto,
+    private val pushQueue: PushQueueRepository,
 ) {
     @Transactional
     fun create(request: DdayWriteRequest): DdayResponse {
@@ -41,9 +43,12 @@ class DdayService(
                 createdAt = now,
                 updatedAt = now,
                 recurrence = request.recurrence?.validated(),
+                notificationEnabled = request.notificationEnabled ?: false,
+                targetTime = request.targetTime?.truncatedTo(ChronoUnit.MICROS),
             )
         try {
             ddays.insert(dday)
+            if (dday.notificationEnabled) pushQueue.replace(dday, now)
         } catch (ex: DataIntegrityViolationException) {
             // Withdrawal may commit after bearer authentication. Check the specific owner FK
             // rather than re-reading the profile, or misclassifying another integrity failure.
@@ -146,9 +151,19 @@ class DdayService(
                 date = requireDate(request.date),
                 updatedAt = currentTime(),
                 recurrence = if (request.recurrenceSpecified) request.recurrence?.validated() else existing.recurrence,
+                notificationEnabled = request.notificationEnabled ?: existing.notificationEnabled,
+                targetTime = if (request.targetTimeSpecified) request.targetTime?.truncatedTo(ChronoUnit.MICROS) else existing.targetTime,
             )
         if (!ddays.update(updated, request.recurrenceSpecified)) {
             throw DdayNotFoundException()
+        }
+        if ((updated.notificationEnabled || existing.notificationEnabled) &&
+            (
+                updated.notificationEnabled != existing.notificationEnabled || updated.targetTime != existing.targetTime ||
+                    updated.date != existing.date || updated.recurrence != existing.recurrence
+            )
+        ) {
+            pushQueue.replace(updated, updated.updatedAt)
         }
         return updated.toApiResponse(LocalDate.now(calendar), name)
     }

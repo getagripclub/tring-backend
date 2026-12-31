@@ -57,6 +57,7 @@ class ApiDocsLocalProfileTest {
                 "/auth/logout" to setOf("post"),
                 "/user" to setOf("get", "delete"),
                 "/users/me" to setOf("get"),
+                "/devices/push-subscription" to setOf("put", "delete"),
                 "/ddays" to setOf("get", "post"),
                 "/ddays/{id}" to setOf("get", "put", "patch", "delete"),
                 "/ddays/{id}/hide" to setOf("patch"),
@@ -76,6 +77,11 @@ class ApiDocsLocalProfileTest {
             for (method in methods) {
                 assertThat(item.path(method).isObject).describedAs("$method $path").isTrue()
             }
+        }
+        for (method in listOf("put", "delete")) {
+            val operation = paths.path("/devices/push-subscription").path(method)
+            assertThat(operation.path("security").toString()).contains("bearer")
+            assertThat(operation.path("responses").has("204")).isTrue()
         }
         assertThat(
             paths

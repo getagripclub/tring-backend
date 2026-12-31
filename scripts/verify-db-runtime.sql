@@ -70,6 +70,26 @@ BEGIN
        has_any_column_privilege(current_user,'public.dday_tag_index_key','UPDATE') THEN
         RAISE EXCEPTION 'Unexpected index key marker grants';
     END IF;
+    IF (SELECT count(*) FROM pg_class WHERE oid IN ('public.device_push_session'::regclass,
+        'public.device_push_subscription'::regclass,'public.dday_push_job'::regclass,'public.dday_push_delivery'::regclass)
+        AND relowner='tring_migration'::regrole AND relrowsecurity AND NOT relforcerowsecurity) <> 4 OR
+       NOT has_table_privilege(current_user,'public.device_push_session','SELECT') OR
+       has_table_privilege(current_user,'public.device_push_session','INSERT,UPDATE,DELETE,TRUNCATE') OR
+       NOT has_table_privilege(current_user,'public.device_push_subscription','SELECT') OR
+       NOT has_table_privilege(current_user,'public.device_push_subscription','DELETE') OR
+       has_table_privilege(current_user,'public.device_push_subscription','INSERT,UPDATE,TRUNCATE') OR
+       has_table_privilege(current_user,'public.dday_push_delivery','UPDATE,DELETE,TRUNCATE') OR
+       has_column_privilege(current_user,'public.dday_push_delivery','user_id','UPDATE') OR
+       has_column_privilege(current_user,'public.dday_push_delivery','device_id','UPDATE') OR
+       NOT has_column_privilege(current_user,'public.dday_push_delivery','state','UPDATE') OR
+       has_table_privilege(current_user,'public.dday_push_job','UPDATE,TRUNCATE') OR
+       has_column_privilege(current_user,'public.dday_push_job','user_id','UPDATE') OR
+       NOT has_column_privilege(current_user,'public.dday_push_job','next_check_at','UPDATE') OR
+       NOT has_function_privilege(current_user,'public.register_device_push(uuid,text,character varying)','EXECUTE') OR
+       NOT has_function_privilege(current_user,'public.push_due_jobs()','EXECUTE') OR
+       has_function_privilege(current_user,'public.invalidate_device_push_session()','EXECUTE') THEN
+        RAISE EXCEPTION 'Unexpected push RLS or grants';
+    END IF;
     FOREACH forbidden IN ARRAY ARRAY[
         'CREATE TABLE public.forbidden (id integer)',
         'CREATE TEMP TABLE forbidden (id integer)',

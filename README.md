@@ -410,3 +410,13 @@ All revocation variables are optional process environment aliases. Explicit Spri
 ## D-Day tags
 
 Authenticated users can manage encrypted tag names and RGB colors, assign tags to D-Days, and filter the paginated list by tag ID. See [D-Day tag API](docs/dday-tags.md).
+
+### Schedule push notifications
+
+`notificationEnabled` defaults to false on new and existing D-Days. `targetTime` is optional Asia/Seoul local time (null means 00:00). An omitted value preserves existing settings during ordinary edits; explicit null clears the schedule time. Hidden schedules retain their independent notification setting. Recurrences notify on the actual occurrence date.
+
+Register the current authenticated installation with `PUT /devices/push-subscription`, body `{"kind":"FID","target":"<Firebase installation ID>"}` (preferred) or `"kind":"TOKEN"` for legacy FCM registration tokens. DELETE the same path when the app disables notifications. No device ID is accepted. Each installation is bound to its newest authenticated session only; a new login requires registration again. Expired or logged-out sessions cannot receive new sends. A generic notification contains neither schedule name nor account data. The unavoidable race between the last server-side validation and external transport cannot be made an atomic DB operation; no user identity is included.
+
+The operator must separately set `TRING_PUSH_ENABLED=true`, `TRING_FCM_PROJECT_ID`, and mount a private service account JSON through `GOOGLE_APPLICATION_CREDENTIALS` with only FCM send permission. The default is disabled. The frontend owner must arrange Firebase SDK registration (including APNs configuration for iOS, Android and Web Push permissions) and update subscription whenever Firebase changes the identifier. See [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and [FID migration](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids).
+
+The next occurrence is persisted in an indexed PostgreSQL queue in the same transaction as schedule edits. Disabling or deleting a schedule removes its queue row. The worker polls due jobs only; it does not scan all schedules. A newly created or edited schedule with a time already past is not backfilled. Jobs with no eligible active devices advance to the next recurrence (or are removed for a one-time event). Delivery is claimed once per occurrence/device in PostgreSQL before network calls. Only explicit quota rejection is retried (at most three attempts); ambiguous transport failures are terminal to avoid known duplicate sends. This is not a distributed exactly-once guarantee. No past-day backlog is sent; a 15-minute same-day delivery window and provider TTL prevent late notifications.

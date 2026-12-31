@@ -9,6 +9,7 @@ import java.sql.Types
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.UUID
 
 data class StoredDday(
@@ -21,9 +22,18 @@ data class StoredDday(
     val updatedAt: Instant,
     val recurrence: DdayRecurrence? = null,
     val hidden: Boolean = false,
+    val notificationEnabled: Boolean = false,
+    val targetTime: LocalTime? = null,
 ) {
     override fun toString(): String = "StoredDday([redacted])"
 }
+
+internal data class NotificationCandidate(
+    val id: UUID,
+    val date: LocalDate,
+    val recurrence: DdayRecurrence?,
+    val time: LocalTime?,
+)
 
 @Repository
 class DdayRepository(
@@ -36,9 +46,9 @@ class DdayRepository(
                 """
                 INSERT INTO dday (id, user_id, name, name_format, target_date, created_at, updated_at,
                                   repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
-                                  repeat_month, repeat_start, repeat_end)
+                                  repeat_month, repeat_start, repeat_end, notification_enabled, target_time)
                 VALUES (:id, :userId, :name, :nameFormat, :targetDate, :createdAt, :updatedAt,
-                        :frequency, :interval, :weekdays, :day, :ordinal, :weekday, :month, :start, :end)
+                        :frequency, :interval, :weekdays, :day, :ordinal, :weekday, :month, :start, :end, :notificationEnabled, :targetTime)
                 """.trimIndent(),
             ).param("id", dday.id)
             .param("userId", dday.userId)
@@ -48,6 +58,8 @@ class DdayRepository(
             .param("createdAt", instants.bind(dday.createdAt))
             .param("updatedAt", instants.bind(dday.updatedAt))
             .bindRecurrence(dday.recurrence)
+            .param("notificationEnabled", dday.notificationEnabled)
+            .param("targetTime", dday.targetTime, Types.TIME)
             .update()
     }
 
@@ -59,7 +71,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden, notification_enabled, target_time,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
@@ -96,7 +108,7 @@ class DdayRepository(
         return jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden, notification_enabled, target_time,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
@@ -136,7 +148,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden, notification_enabled, target_time,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday
@@ -153,6 +165,36 @@ class DdayRepository(
             .param("to", to)
             .query { rs, _ -> rs.toDday() }
             .list()
+
+    internal fun notificationCandidate(
+        userId: UUID,
+        id: UUID,
+        lock: Boolean = false,
+    ): NotificationCandidate? =
+        jdbc
+            .sql(
+                """
+                SELECT id, target_date, target_time,
+                       repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
+                       repeat_month, repeat_start, repeat_end
+                FROM dday
+                WHERE user_id = :userId AND id = :id AND notification_enabled
+                ${if (lock) "FOR UPDATE" else ""}
+                """.trimIndent(),
+            ).param("userId", userId)
+            .param("id", id)
+            .query {
+                rs,
+                _,
+                ->
+                NotificationCandidate(
+                    rs.getObject("id", UUID::class.java),
+                    rs.getObject("target_date", LocalDate::class.java),
+                    rs.toRecurrence(),
+                    rs.getObject("target_time", LocalTime::class.java),
+                )
+            }.optional()
+            .orElse(null)
 
     fun update(
         dday: StoredDday,
@@ -173,7 +215,8 @@ class DdayRepository(
                 .sql(
                     """
                     UPDATE dday
-                    SET name = :name, name_format = :nameFormat, target_date = :targetDate, updated_at = :updatedAt
+                    SET name = :name, name_format = :nameFormat, target_date = :targetDate, updated_at = :updatedAt,
+                        notification_enabled = :notificationEnabled, target_time = :targetTime
                     $recurrenceUpdate
                     WHERE id = :id AND user_id = :userId
                     """.trimIndent(),
@@ -183,6 +226,7 @@ class DdayRepository(
                 .param("nameFormat", dday.nameFormat)
                 .param("targetDate", dday.date)
                 .param("updatedAt", instants.bind(dday.updatedAt))
+        statement.param("notificationEnabled", dday.notificationEnabled).param("targetTime", dday.targetTime, Types.TIME)
         return (if (recurrenceSpecified) statement.bindRecurrence(dday.recurrence) else statement).update() == 1
     }
 
@@ -233,7 +277,7 @@ class DdayRepository(
         jdbc
             .sql(
                 """
-                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden,
+                SELECT id, user_id, name, name_format, target_date, created_at, updated_at, hidden, notification_enabled, target_time,
                        repeat_frequency, repeat_interval, repeat_weekdays, repeat_day, repeat_ordinal, repeat_weekday,
                        repeat_month, repeat_start, repeat_end
                 FROM dday WHERE name_format = 0
@@ -293,5 +337,7 @@ class DdayRepository(
             updatedAt = utcInstant("updated_at"),
             recurrence = toRecurrence(),
             hidden = getBoolean("hidden"),
+            notificationEnabled = getBoolean("notification_enabled"),
+            targetTime = getObject("target_time", LocalTime::class.java),
         )
 }

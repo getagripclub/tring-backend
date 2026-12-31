@@ -11,6 +11,7 @@ import jakarta.validation.Payload
 import jakarta.validation.constraints.NotNull
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.reflect.KClass
@@ -22,6 +23,7 @@ data class DdayWriteRequest(
     val name: String? = null,
     @field:NotNull(message = "is required")
     val date: LocalDate? = null,
+    val notificationEnabled: Boolean? = null,
 ) {
     // A missing rule preserves the old value, but an explicitly supplied null removes it.
     @get:JsonIgnore
@@ -33,6 +35,17 @@ data class DdayWriteRequest(
         set(value) {
             field = value
             recurrenceSpecified = true
+        }
+
+    @get:JsonIgnore
+    var targetTimeSpecified: Boolean = false
+        private set
+
+    @set:JsonSetter("targetTime")
+    var targetTime: LocalTime? = null
+        set(value) {
+            field = value
+            targetTimeSpecified = true
         }
 
     override fun toString(): String = "DdayWriteRequest([redacted])"
@@ -55,6 +68,9 @@ data class DdayResponse(
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val recurrence: DdayRecurrence? = null,
     val hidden: Boolean = false,
+    val notificationEnabled: Boolean = false,
+    @field:Schema(description = "Optional schedule local time in Asia/Seoul; enabled notifications use midnight if null.")
+    val targetTime: LocalTime? = null,
 ) {
     override fun toString(): String = "DdayResponse([redacted])"
 }
@@ -72,6 +88,8 @@ internal fun StoredDday.toApiResponse(
         updatedAt = updatedAt,
         recurrence = recurrence,
         hidden = hidden,
+        notificationEnabled = notificationEnabled,
+        targetTime = targetTime,
     )
 
 data class DdayPageResponse(
