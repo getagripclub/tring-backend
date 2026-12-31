@@ -30,7 +30,7 @@ class EmailStartupAlertTest {
         val properties =
             EmailProperties().apply {
                 enabled = "true"
-                host = "fixture-private-host"
+                host = "https://fixture-private-host/path"
                 port = "fixture-secret-port"
                 username = "fixture-secret-user"
                 password = "fixture-secret-password"
@@ -42,7 +42,7 @@ class EmailStartupAlertTest {
         listener.reportOnce()
         verify(alerts).notify(ErrorAlertKind.MAIL_SYSTEM_DISABLED)
         assertThat(output.all).containsOnlyOnce("Tring mail system is not enabled")
-        assertThat(output.all).contains("TRING_MAIL_PORT", "TRING_MAIL_FROM", "TRING_MAIL_TLS")
+        assertThat(output.all).contains("TRING_MAIL_HOST", "TRING_MAIL_PORT", "TRING_MAIL_FROM", "TRING_MAIL_TLS")
         assertThat(output.all).doesNotContain("fixture-private-host", "fixture-secret")
     }
 

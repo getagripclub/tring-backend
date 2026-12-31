@@ -38,6 +38,45 @@ class EmailServiceTest {
     }
 
     @Test
+    fun `SMTP host accepts bare DNS and IP literals without resolving addresses`() {
+        val valid = listOf("smtp.example.test", "smtp", "SMTP-1.example.test.", "192.0.2.1", "::1", "2001:db8::1", "::ffff:192.0.2.1")
+        for (host in valid) {
+            assertThat(isSmtpHost(host)).describedAs(host).isTrue()
+            context(validConfig() + ("tring.mail.host" to host)).use {
+                assertThat(it.getBean(EmailService::class.java)).isInstanceOf(SmtpEmailService::class.java)
+            }
+        }
+        val invalid =
+            listOf(
+                "",
+                "https://smtp.example.test/path",
+                "smtp.example.test:587",
+                "smtp.example.test/path",
+                "user@smtp.example.test",
+                "smtp example.test",
+                "smtp_1.example.test",
+                "-smtp.example.test",
+                "smtp-.example.test",
+                "smtp..example.test",
+                "192.0.2.999",
+                "192.0.2",
+                "192.000.2.1",
+                "[2001:db8::1]:587",
+                "[::1]",
+                "::gg",
+                "fe80::1%eth0",
+                "a".repeat(64) + ".example.test",
+            )
+        for (host in invalid) {
+            assertThat(isSmtpHost(host)).describedAs(host).isFalse()
+            context(validConfig() + ("tring.mail.host" to host)).use {
+                assertThat(it.getBean(EmailService::class.java).send("person@example.test", "subject", "body"))
+                    .isEqualTo(EmailResult.DISABLED)
+            }
+        }
+    }
+
+    @Test
     fun `enabled context initializes without connecting to SMTP`() {
         context(validConfig()).use {
             assertThat(it.getBean(EmailService::class.java)).isInstanceOf(SmtpEmailService::class.java)

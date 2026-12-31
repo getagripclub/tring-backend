@@ -5,6 +5,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.mail.javamail.JavaMailSenderImpl
+import java.net.InetAddress
 
 @ConfigurationProperties("tring.mail")
 class EmailProperties {
@@ -21,7 +22,7 @@ class EmailProperties {
             listOf("TRING_MAIL_ENABLED")
         } else {
             buildList {
-                if (host.isBlank() || host.any { it.isWhitespace() || it.isISOControl() }) add("TRING_MAIL_HOST")
+                if (!isSmtpHost(host)) add("TRING_MAIL_HOST")
                 if (port.toIntOrNull()?.let { it in 1..65535 } != true) add("TRING_MAIL_PORT")
                 if (username.isBlank()) add("TRING_MAIL_USERNAME")
                 if (password.isBlank()) add("TRING_MAIL_PASSWORD")
@@ -29,6 +30,33 @@ class EmailProperties {
                 if (tls !in setOf("STARTTLS", "SMTPS")) add("TRING_MAIL_TLS")
             }
         }
+}
+
+private val dnsLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+private val numericHost = Regex("[0-9.]+")
+private val ipv6Literal = Regex("[0-9A-Fa-f:.]+")
+
+internal fun isSmtpHost(host: String): Boolean {
+    // Accept only bare IP literals or DNS names, never DNS-resolve during startup.
+    if (':' in host) {
+        return ipv6Literal.matches(host) &&
+            try {
+                InetAddress.ofLiteral(host)
+                true
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+    }
+    if (numericHost.matches(host)) {
+        val octets = host.split('.')
+        return octets.size == 4 &&
+            octets.all { part ->
+                part.length in 1..3 && (part.length == 1 || !part.startsWith("0")) &&
+                    part.toIntOrNull()?.let { it in 0..255 } == true
+            }
+    }
+    val name = host.removeSuffix(".")
+    return name.length in 1..253 && name.split('.').all(dnsLabel::matches)
 }
 
 @Configuration

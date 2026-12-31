@@ -5,7 +5,7 @@
 | 환경 변수 | 기본값 | 설명 |
 | --- | --- | --- |
 | `TRING_MAIL_ENABLED` | `false` | 명시적으로 true 설정해야 이메일 발송을 허용한다. |
-| `TRING_MAIL_HOST` | 없음 | 제공자 SMTP 서버 호스트명 |
+| `TRING_MAIL_HOST` | 없음 | 제공자 SMTP 서버의 호스트명 또는 IP 리터럴 (URL, 경로, 포트 포함 금지) |
 | `TRING_MAIL_PORT` | `587` | 제공자 SMTP 포트 (예: STARTTLS 587, SMTPS 465) |
 | `TRING_MAIL_USERNAME` | 없음 | SMTP 인증 계정 또는 제공자 지정 사용자명 |
 | `TRING_MAIL_PASSWORD` | 없음 | SMTP 비밀번호 또는 제공자 SMTP API 키 |
