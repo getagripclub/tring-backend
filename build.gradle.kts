@@ -39,6 +39,8 @@ dependencies {
     implementation(libs.spring.boot.starter.security)
     implementation(libs.nimbus.jose.jwt)
     implementation(libs.tink)
+    implementation(libs.spring.context.support)
+    implementation(libs.angus.mail)
     implementation(libs.springdoc.openapi.starter.webmvc.api)
     implementation(libs.scalar.webmvc)
     implementation(libs.jackson.module.kotlin)

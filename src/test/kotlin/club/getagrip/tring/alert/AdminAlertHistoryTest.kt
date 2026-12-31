@@ -1,5 +1,7 @@
 package club.getagrip.tring.alert
 
+import club.getagrip.tring.mail.EmailResult
+import club.getagrip.tring.mail.EmailService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -13,10 +15,12 @@ import java.util.concurrent.TimeUnit
 class AdminAlertHistoryTest(
     @Autowired private val history: AdminAlertHistory,
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val emailService: EmailService,
 ) {
     @BeforeEach
     fun clear() {
-        jdbc.sql("DELETE FROM admin_alert").update()
+        awaitStatus(ErrorAlertKind.MAIL_SYSTEM_DISABLED, "DISABLED")
+        jdbc.sql("DELETE FROM admin_alert WHERE kind <> 'MAIL_SYSTEM_DISABLED'").update()
     }
 
     @Test
@@ -46,8 +50,9 @@ class AdminAlertHistoryTest(
             assertThat(count()).isEqualTo(3)
             assertThat(
                 jdbc
-                    .sql("SELECT count(*) FROM admin_alert WHERE occurred_at IS NOT NULL AND finished_at IS NOT NULL")
-                    .query(Long::class.java)
+                    .sql(
+                        "SELECT count(*) FROM admin_alert WHERE kind <> 'MAIL_SYSTEM_DISABLED' AND occurred_at IS NOT NULL AND finished_at IS NOT NULL",
+                    ).query(Long::class.java)
                     .single(),
             ).isEqualTo(3)
             assertThat(
@@ -66,7 +71,7 @@ class AdminAlertHistoryTest(
 
     @Test
     fun `history failure does not prevent Discord delivery or throw in caller`() {
-        jdbc.sql("ALTER TABLE admin_alert ADD CONSTRAINT test_reject_alert CHECK (false)").update()
+        jdbc.sql("ALTER TABLE admin_alert ADD CONSTRAINT test_reject_alert CHECK (kind = 'MAIL_SYSTEM_DISABLED')").update()
         val messages = LinkedBlockingQueue<Map<String, Any>>()
         val alerts = DiscordErrorAlerts({ messages.add(it) }, history = history)
         try {
@@ -79,7 +84,21 @@ class AdminAlertHistoryTest(
         }
     }
 
-    private fun count(): Long = jdbc.sql("SELECT count(*) FROM admin_alert").query(Long::class.java).single()
+    @Test
+    fun `disabled mail records startup alert and does not send or add per-call alerts`() {
+        val before = countMailAlerts()
+        assertThat(before).isEqualTo(1)
+        repeat(2) {
+            assertThat(emailService.send("person@example.test", "subject", "body")).isEqualTo(EmailResult.DISABLED)
+        }
+        assertThat(countMailAlerts()).isEqualTo(before)
+    }
+
+    private fun countMailAlerts(): Long =
+        jdbc.sql("SELECT count(*) FROM admin_alert WHERE kind = 'MAIL_SYSTEM_DISABLED'").query(Long::class.java).single()
+
+    private fun count(): Long =
+        jdbc.sql("SELECT count(*) FROM admin_alert WHERE kind <> 'MAIL_SYSTEM_DISABLED'").query(Long::class.java).single()
 
     private fun status(kind: ErrorAlertKind): String? =
         jdbc

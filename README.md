@@ -410,3 +410,7 @@ All revocation variables are optional process environment aliases. Explicit Spri
 ## D-Day tags
 
 Authenticated users can manage encrypted tag names and RGB colors, assign tags to D-Days, and filter the paginated list by tag ID. See [D-Day tag API](docs/dday-tags.md).
+
+## Email sending
+
+The internal SMTP foundation is disabled by default and has no public endpoint or business trigger. See [email configuration and result handling](docs/email.md).
