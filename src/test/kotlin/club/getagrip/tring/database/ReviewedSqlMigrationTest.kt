@@ -31,10 +31,12 @@ class ReviewedSqlMigrationTest {
     @Test
     fun `the filesystem-only runner validates both B8 and historical V6 upgrade histories`() {
         TestPostgres.prepareRuntimeRole()
+        val previous = migrationFixture(17)
+        val current = migrationFixture(18)
         for (historical in listOf(false, true)) {
             val schema = TestPostgres.schema()
             try {
-                val location = ReviewedSqlMigration.validateDirectory(sql, 14, 17)
+                val location = ReviewedSqlMigration.validateDirectory(previous, 14, 17)
                 val before = flyway(schema, location, 14, historical)
                 before.migrate()
                 val original = history(schema)
@@ -52,12 +54,62 @@ class ReviewedSqlMigrationTest {
                 assertThat(history(schema).take(original.size)).isEqualTo(original)
                 assertThat(history(schema).last()).startsWith("17|")
                 assertThat(reviewed.info().pending()).isEmpty()
+                val v17History = history(schema)
+                DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+                    connection.schema = schema
+                    connection.createStatement().use {
+                        it.execute("INSERT INTO app_user(id,created_at) VALUES ('00000000-0000-0000-0000-000000000001',now())")
+                        it.execute(
+                            """
+                            INSERT INTO dday(id,user_id,name,target_date,created_at,updated_at)
+                            VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',
+                                    'legacy fixture',DATE '2027-01-02',now(),now())
+                            """.trimIndent(),
+                        )
+                    }
+                }
+                val latest = flyway(schema, ReviewedSqlMigration.validateDirectory(current, 17, 18), 18, false)
+                applyReviewedSqlMigrations(latest, 17, 18)
+                assertThat(history(schema).take(v17History.size)).isEqualTo(v17History)
+                assertThat(history(schema).last()).startsWith("18|")
+                DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+                    connection.schema = schema
+                    connection.createStatement().use { statement ->
+                        statement.executeQuery("SELECT notification_enabled, target_time FROM dday").use { rows ->
+                            assertThat(rows.next()).isTrue()
+                            assertThat(rows.getBoolean(1)).isFalse()
+                            assertThat(rows.getObject(2)).isNull()
+                        }
+                        statement.executeQuery("SELECT count(*) FROM dday_push_job").use { rows ->
+                            assertThat(rows.next()).isTrue()
+                            assertThat(rows.getLong(1)).isZero()
+                        }
+                    }
+                }
             } finally {
                 DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
-                    connection.createStatement().use { it.execute("DROP SCHEMA $schema CASCADE") }
+                    connection.createStatement().use { it.execute("DROP SCHEMA IF EXISTS $schema CASCADE") }
                 }
             }
         }
+    }
+
+    private fun migrationFixture(target: Int): Path {
+        val directory = Files.createDirectory(temporary.resolve("v$target"))
+        Files.list(sql).use { files ->
+            files
+                .filter { path ->
+                    val name = path.fileName.toString()
+                    name == "B8__baseline.sql" || (
+                        name
+                            .substringBefore("__")
+                            .removePrefix("V")
+                            .toIntOrNull()
+                            ?.let { it <= target } == true
+                    )
+                }.forEach { Files.copy(it, directory.resolve(it.fileName)) }
+        }
+        return directory
     }
 
     private fun history(schema: String): List<String> =

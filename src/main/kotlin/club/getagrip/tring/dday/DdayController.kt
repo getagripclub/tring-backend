@@ -34,7 +34,9 @@ class DdayController(
     @PostMapping
     @Operation(
         summary = "Create a D-Day for the signed-in user",
-        description = "Optional recurrence defines a series. Without a recurrence, the D-Day is a single date.",
+        description =
+            "Optional recurrence defines a series. targetTime is a Korean local schedule time. " +
+                "Notifications are opt-in and use midnight if time is omitted.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun create(
@@ -100,7 +102,7 @@ class DdayController(
     @PutMapping("/{id}")
     @Operation(
         summary = "Replace the name and date of one of the signed-in user's D-Days",
-        description = "Omit recurrence to preserve it, send a new rule to replace it, or send null to remove it.",
+        description = "Omit recurrence, targetTime or notificationEnabled to preserve them. Null removes recurrence or targetTime.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun replace(
@@ -111,7 +113,7 @@ class DdayController(
     @PatchMapping("/{id}")
     @Operation(
         summary = "Replace the name and date of one of the signed-in user's D-Days",
-        description = "Omit recurrence to preserve it, send a new rule to replace it, or send null to remove it.",
+        description = "Omit recurrence, targetTime or notificationEnabled to preserve them. Null removes recurrence or targetTime.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)
     fun update(

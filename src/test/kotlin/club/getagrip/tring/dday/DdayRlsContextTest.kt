@@ -49,6 +49,7 @@ import javax.sql.DataSource
 class DdayRlsContextTest(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val ddays: DdayService,
+    @Autowired private val pushDelivery: club.getagrip.tring.notification.PushDelivery,
     @Autowired private val backfill: DdayNameBackfillService,
     @Autowired private val dataSource: DataSource,
     @Autowired transactionManager: PlatformTransactionManager,
@@ -96,6 +97,105 @@ class DdayRlsContextTest(
         assertThat(http.post("/auth/logout", """{"refreshToken":"${user.refresh}"}""").status).isEqualTo(204)
         assertThat(backfill.migrateBatch()).isZero()
         verifyNoInteractions(scope)
+    }
+
+    @Test
+    fun `push registration and queue are owner scoped and old login cannot reclaim a shared device`() {
+        val installation = UUID.randomUUID()
+        val first = login(installation)
+        val other = login(UUID.randomUUID())
+        val push = "/devices/push-subscription"
+        val target = """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}"""
+        assertThat(http.put(push, target, first.access).status).isEqualTo(204)
+        assertThat(http.put(push, target, other.access).status).isEqualTo(409)
+        val created = http.post("/ddays", """{"name":"private","date":"2099-12-31","notificationEnabled":true}""", first.access)
+        assertThat(created.status).isEqualTo(201)
+        val id = mapper.readTree(created.body).path("id").asString()
+        assertThat(jdbc.sql("SELECT count(*) FROM device_push_subscription").query(Long::class.java).single()).isZero()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isZero()
+        tx.executeWithoutResult {
+            jdbc
+                .sql("SELECT set_config('app.user_id',:owner,true)")
+                .param("owner", first.id.toString())
+                .query(String::class.java)
+                .single()
+            assertThat(jdbc.sql("SELECT count(*) FROM device_push_subscription").query(Long::class.java).single()).isEqualTo(1)
+            assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isEqualTo(1)
+        }
+        assertThat(
+            http.put("/ddays/$id", """{"name":"private","date":"2099-12-31","notificationEnabled":false}""", first.access).status,
+        ).isEqualTo(200)
+        val second = login(installation)
+        assertThat(http.put(push, target, first.access).status).isEqualTo(409)
+        assertThat(http.put(push, target, second.access).status).isEqualTo(204)
+        assertThat(http.post("/auth/logout", """{"refreshToken":"${second.refresh}"}""").status).isEqualTo(204)
+        tx.executeWithoutResult {
+            jdbc
+                .sql("SELECT set_config('app.user_id',:owner,true)")
+                .param("owner", second.id.toString())
+                .query(String::class.java)
+                .single()
+            assertThat(jdbc.sql("SELECT count(*) FROM device_push_subscription").query(Long::class.java).single()).isZero()
+        }
+    }
+
+    @Test
+    fun `legacy slot date update marks reservation dirty and worker repairs it as runtime role`() {
+        val user = login()
+        val created = http.post("/ddays", """{"name":"private","date":"2099-12-31","notificationEnabled":true}""", user.access)
+        assertThat(created.status).isEqualTo(201)
+        val id = UUID.fromString(mapper.readTree(created.body).path("id").asString())
+
+        fun asOwner(action: () -> Unit) {
+            tx.executeWithoutResult {
+                jdbc
+                    .sql("SELECT set_config('app.user_id',:owner,true)")
+                    .param("owner", user.id.toString())
+                    .query(String::class.java)
+                    .single()
+                action()
+            }
+        }
+        asOwner {
+            assertThat(
+                jdbc
+                    .sql("SELECT recalculate_from IS NULL FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
+            // V17-compatible SQL, with no knowledge of the push queue.
+            assertThat(
+                jdbc
+                    .sql("UPDATE dday SET target_date=DATE '2099-12-30' WHERE id=:id")
+                    .param("id", id)
+                    .update(),
+            ).isEqualTo(1)
+            assertThat(
+                jdbc
+                    .sql("SELECT recalculate_from IS NOT NULL FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
+        }
+        assertThat(pushDelivery.claim(user.id, id)).isEmpty()
+        asOwner {
+            assertThat(
+                jdbc
+                    .sql("SELECT occurrence_date FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(LocalDate::class.java)
+                    .single(),
+            ).isEqualTo(LocalDate.of(2099, 12, 30))
+            assertThat(
+                jdbc
+                    .sql("SELECT recalculate_from IS NULL FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
+        }
     }
 
     @Test
@@ -552,9 +652,13 @@ class DdayRlsContextTest(
         return UUID.fromString(mapper.readTree(result.body).path("id").asString())
     }
 
-    private fun login(): Session {
+    private fun login(installation: UUID? = null): Session {
         val subject = UUID.randomUUID().toString()
-        val result = http.post("/auth/oauth/google", oauthLoginJson(subject))
+        val body =
+            oauthLoginJson(subject).let {
+                if (installation == null) it else it.dropLast(1) + """, "device":{"installationId":"$installation","platform":"WEB"}}"""
+            }
+        val result = http.post("/auth/oauth/google", body)
         assertThat(result.status).isEqualTo(200)
         val node = mapper.readTree(result.body)
         return Session(
@@ -658,6 +762,10 @@ private class RlsFixture : AutoCloseable {
                 "dday_tag",
                 "dday_tag_assignment",
                 "dday_tag_index_key",
+                "device_push_session",
+                "device_push_subscription",
+                "dday_push_delivery",
+                "dday_push_job",
                 "holiday",
                 "app_user",
                 "social_account",
@@ -672,6 +780,15 @@ private class RlsFixture : AutoCloseable {
                 statement.execute("ALTER TABLE $schema.$table OWNER TO $migrationRole")
             }
             statement.execute("ALTER TYPE $schema.device_platform OWNER TO $migrationRole")
+            for (signature in listOf(
+                "register_device_push(UUID,TEXT,VARCHAR)",
+                "push_due_jobs()",
+                "cleanup_push_deliveries()",
+                "invalidate_device_push_session()",
+                "mark_push_job_dirty()",
+            )) {
+                statement.execute("ALTER FUNCTION $schema.$signature OWNER TO $migrationRole")
+            }
             statement.execute("GRANT USAGE ON SCHEMA $schema TO $role")
             // Match current DatabaseMigration grants, with command-specific RLS on account DELETE.
             statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON $schema.dday, $schema.holiday, $schema.refresh_token TO $role")
@@ -687,6 +804,14 @@ private class RlsFixture : AutoCloseable {
             statement.execute("GRANT SELECT, INSERT ON $schema.login_log, $schema.admin_alert TO $role")
             statement.execute("GRANT UPDATE (delivery_status, finished_at) ON $schema.admin_alert TO $role")
             statement.execute("GRANT USAGE ON TYPE $schema.device_platform TO $role")
+            statement.execute("GRANT SELECT ON $schema.device_push_session TO $role")
+            statement.execute("GRANT SELECT, DELETE ON $schema.device_push_subscription TO $role")
+            statement.execute("GRANT SELECT, INSERT ON $schema.dday_push_delivery TO $role")
+            statement.execute("GRANT UPDATE (state, attempts, claim_id, next_attempt_at) ON $schema.dday_push_delivery TO $role")
+            statement.execute("GRANT SELECT, INSERT, DELETE ON $schema.dday_push_job TO $role")
+            statement.execute(
+                "GRANT UPDATE (occurrence_date, scheduled_at, next_check_at, recalculate_from) ON $schema.dday_push_job TO $role",
+            )
             statement.execute("GRANT SELECT ON $schema.flyway_schema_history TO $role")
         }
     }

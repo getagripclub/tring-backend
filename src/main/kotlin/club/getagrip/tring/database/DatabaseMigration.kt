@@ -44,6 +44,20 @@ object DatabaseMigration {
                 statement.execute("GRANT UPDATE (email, nickname) ON public.app_user TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.login_log TO tring_app")
                 statement.execute("GRANT USAGE ON TYPE public.device_platform TO tring_app")
+                statement.execute("GRANT SELECT ON public.device_push_session TO tring_app")
+                statement.execute("GRANT SELECT, DELETE ON public.device_push_subscription TO tring_app")
+                statement.execute(
+                    "REVOKE ALL (user_id, dday_id, device_id, occurrence_date, state, attempts, claim_id, next_attempt_at) ON public.dday_push_delivery FROM PUBLIC, tring_app",
+                )
+                statement.execute("GRANT SELECT, INSERT ON public.dday_push_delivery TO tring_app")
+                statement.execute("GRANT UPDATE (state, attempts, claim_id, next_attempt_at) ON public.dday_push_delivery TO tring_app")
+                statement.execute(
+                    "REVOKE ALL (user_id, dday_id, occurrence_date, scheduled_at, next_check_at, recalculate_from) ON public.dday_push_job FROM PUBLIC, tring_app",
+                )
+                statement.execute("GRANT SELECT, INSERT, DELETE ON public.dday_push_job TO tring_app")
+                statement.execute(
+                    "GRANT UPDATE (occurrence_date, scheduled_at, next_check_at, recalculate_from) ON public.dday_push_job TO tring_app",
+                )
                 statement.execute("GRANT SELECT ON public.flyway_schema_history TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.admin_alert TO tring_app")
                 statement.execute("GRANT UPDATE (delivery_status, finished_at) ON public.admin_alert TO tring_app")
