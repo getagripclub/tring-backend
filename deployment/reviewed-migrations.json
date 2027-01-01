@@ -111,6 +111,66 @@
       ],
       "reason": "Add encrypted tag and assignment tables, owner-scoped policies and an independent stable HMAC blind index.",
       "compatibility_evidence": "V17 adds tables and an owner composite key without changing existing D-Day/auth columns or policies. Exact protected companion changes add narrowly scoped grants, role transfer and required runtime key validation only. The reviewed change #24 includes endpoint, concurrency, cryptography and restricted-role tests. Both slots must share the configured HMAC key before switching; old-slot rollback cannot expose the new tag API."
+    },
+    {
+      "version": 18,
+      "sql": {
+        "path": "src/main/resources/db/migration/V18__dday_notifications.sql",
+        "sha256": "c1c9a8b3f28925bb01f707fce14ddb49e17bb67a9f277555d75d5c656e239003"
+      },
+      "minimum_compatible": {
+        "revision": "fc764d30392f4193078c0e4ccf0126a2d9c2da11",
+        "schema_version": 17
+      },
+      "companions": [
+        {
+          "path": "compose.yml",
+          "before": {
+            "sha256": "6dc738310836ec459f50ca902087132671ccb9e3b1c49e3499f91208ca614612",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "af202ac565be108eab1d2b7038ecef94fcb6224f53116d584308fa2fc132d0bc",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "scripts/provision-db-roles.sql",
+          "before": {
+            "sha256": "b6d5152621f6e41d62c4f0948897c069a916151cc6ed6b2da4e8097fe0b190a6",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "c5a973c2662a9fb77388f5a6ca518792462eb3e424cb977aa5875650cca97aab",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "src/main/kotlin/club/getagrip/tring/database/DatabaseMigration.kt",
+          "before": {
+            "sha256": "0fedbdfadd6e03c864bf6f22f9964a67b27a1a69277603913c0c804c3a7dc16a",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "e8108def4185c36bc02f0f73b8cdfa18cb1c97f7861f4fc87fdc7c52a1e57ce2",
+            "mode": "100644"
+          }
+        },
+        {
+          "path": "src/main/resources/application.properties",
+          "before": {
+            "sha256": "24d5e99733151ee8affbb1b7792b0ec45801a992c189a1fbc5ebf3da13526419",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "e93a0e61063724d5672c6caaa27494887010e6bcea6f60a986292fa38d053514",
+            "mode": "100644"
+          }
+        }
+      ],
+      "required_env": [],
+      "reason": "Add schedule notification preferences, owner-scoped durable queue and latest-device-session routing. Include the exact cumulative optional SMTP and FCM configuration changes from #94 and #92, both disabled by default.",
+      "compatibility_evidence": "V18 only adds columns with legacy-safe defaults, tables, functions, policies and triggers; existing V17 writers omit new columns and date or recurrence edits mark the push reservation for regeneration. The trigger handles prior-slot changes under the same transaction; prior code can still read and write D-Day data. #92 head a35e8acb401e331a672eca3f1db5c4edbdd77f45 passed 268 of 269 PostgreSQL 17/JDK 25 tests (one existing skip), the restricted-role ownership and legacy SQL update regressions, V17-to-V18 migration history, packaged SQL-only migration rehearsal and Compose/pg_cron CI 53117058880. Credential setup and real-device testing remain in #98; no FCM or SMTP key is required to start the candidate. Both application slots remain compatible with the schema."
     }
   ]
 }
