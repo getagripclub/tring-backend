@@ -1,5 +1,9 @@
 package club.getagrip.tring.mail
 
+import club.getagrip.tring.status.ConfigurationReason
+import club.getagrip.tring.status.ConfigurationState
+import club.getagrip.tring.status.ModuleId
+import club.getagrip.tring.status.ModuleStatusRegistry
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -63,12 +67,36 @@ internal fun isSmtpHost(host: String): Boolean {
 @EnableConfigurationProperties(EmailProperties::class)
 class EmailConfig {
     @Bean
-    fun emailService(properties: EmailProperties): EmailService =
-        if (properties.configurationProblems().isEmpty()) {
-            SmtpEmailService(smtpSender(properties), properties.from)
+    fun emailService(
+        properties: EmailProperties,
+        moduleStatus: ModuleStatusRegistry? = null,
+    ): EmailService {
+        val problems = properties.configurationProblems()
+        when {
+            properties.enabled.equals(
+                "false",
+                ignoreCase = true,
+            ) -> moduleStatus?.configure(ModuleId.EMAIL, ConfigurationState.DISABLED, ConfigurationReason.INTENTIONALLY_DISABLED)
+
+            !properties.enabled.equals(
+                "true",
+                ignoreCase = true,
+            ) -> moduleStatus?.configure(ModuleId.EMAIL, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
+
+            problems.isEmpty() -> moduleStatus?.configure(ModuleId.EMAIL, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+
+            listOf(properties.host, properties.username, properties.password, properties.from).any {
+                it.isBlank()
+            } -> moduleStatus?.configure(ModuleId.EMAIL, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
+
+            else -> moduleStatus?.configure(ModuleId.EMAIL, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
+        }
+        return if (problems.isEmpty()) {
+            SmtpEmailService(smtpSender(properties), properties.from, moduleStatus)
         } else {
             EmailService { _, _, _ -> EmailResult.DISABLED }
         }
+    }
 
     internal fun smtpSender(properties: EmailProperties): JavaMailSenderImpl {
         check(properties.configurationProblems().isEmpty()) { "Mail system is not enabled" }

@@ -20,7 +20,7 @@ class AdminAlertHistoryTest(
     @BeforeEach
     fun clear() {
         awaitStatus(ErrorAlertKind.MAIL_SYSTEM_DISABLED, "DISABLED")
-        jdbc.sql("DELETE FROM admin_alert WHERE kind <> 'MAIL_SYSTEM_DISABLED'").update()
+        jdbc.sql("DELETE FROM admin_alert WHERE kind IN ('HTTP_5XX', 'HOLIDAY_SYNC', 'DDAY_NAME_BACKFILL')").update()
     }
 
     @Test
@@ -51,7 +51,7 @@ class AdminAlertHistoryTest(
             assertThat(
                 jdbc
                     .sql(
-                        "SELECT count(*) FROM admin_alert WHERE kind <> 'MAIL_SYSTEM_DISABLED' AND occurred_at IS NOT NULL AND finished_at IS NOT NULL",
+                        "SELECT count(*) FROM admin_alert WHERE kind IN ('HTTP_5XX', 'HOLIDAY_SYNC', 'DDAY_NAME_BACKFILL') AND occurred_at IS NOT NULL AND finished_at IS NOT NULL",
                     ).query(Long::class.java)
                     .single(),
             ).isEqualTo(3)
@@ -71,7 +71,7 @@ class AdminAlertHistoryTest(
 
     @Test
     fun `history failure does not prevent Discord delivery or throw in caller`() {
-        jdbc.sql("ALTER TABLE admin_alert ADD CONSTRAINT test_reject_alert CHECK (kind = 'MAIL_SYSTEM_DISABLED')").update()
+        jdbc.sql("ALTER TABLE admin_alert ADD CONSTRAINT test_reject_alert CHECK (kind <> 'HTTP_5XX')").update()
         val messages = LinkedBlockingQueue<Map<String, Any>>()
         val alerts = DiscordErrorAlerts({ messages.add(it) }, history = history)
         try {
@@ -98,7 +98,11 @@ class AdminAlertHistoryTest(
         jdbc.sql("SELECT count(*) FROM admin_alert WHERE kind = 'MAIL_SYSTEM_DISABLED'").query(Long::class.java).single()
 
     private fun count(): Long =
-        jdbc.sql("SELECT count(*) FROM admin_alert WHERE kind <> 'MAIL_SYSTEM_DISABLED'").query(Long::class.java).single()
+        jdbc
+            .sql(
+                "SELECT count(*) FROM admin_alert WHERE kind IN ('HTTP_5XX', 'HOLIDAY_SYNC', 'DDAY_NAME_BACKFILL')",
+            ).query(Long::class.java)
+            .single()
 
     private fun status(kind: ErrorAlertKind): String? =
         jdbc

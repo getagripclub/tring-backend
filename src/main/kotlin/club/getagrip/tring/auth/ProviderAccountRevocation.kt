@@ -1,9 +1,14 @@
 package club.getagrip.tring.auth
 
+import club.getagrip.tring.status.ModuleId
+import club.getagrip.tring.status.ModuleStatusRegistry
+import club.getagrip.tring.status.RuntimeReason
+import club.getagrip.tring.status.RuntimeState
 import org.springframework.core.env.Environment
 import org.springframework.http.HttpHeaders
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
+import org.springframework.web.client.RestClientResponseException
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -46,6 +51,7 @@ class ProviderAccountRevocation(
 
 class KakaoAccountRevocation(
     private val http: RestClient,
+    private val moduleStatus: ModuleStatusRegistry? = null,
 ) {
     private val mapper = JsonMapper.builder().build()
 
@@ -72,10 +78,20 @@ class KakaoAccountRevocation(
                             .positiveLong()
                             ?.toString()
                     }
-                if (id == subject) OAuthRevocationStatus.REVOKED else OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
-            } catch (_: RestClientException) {
+                if (id == subject) {
+                    moduleStatus?.observe(ModuleId.KAKAO_REVOCATION, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+                    OAuthRevocationStatus.REVOKED
+                } else {
+                    if (id == null) moduleStatus?.observe(ModuleId.KAKAO_REVOCATION, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+                    OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
+                }
+            } catch (ex: RestClientException) {
+                if (ex !is RestClientResponseException || ex.statusCode.is5xxServerError || ex.statusCode.value() == 429) {
+                    moduleStatus?.observe(ModuleId.KAKAO_REVOCATION, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+                }
                 OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
             } catch (_: JacksonException) {
+                moduleStatus?.observe(ModuleId.KAKAO_REVOCATION, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
                 OAuthRevocationStatus.MANUAL_ACTION_REQUIRED
             }
         }

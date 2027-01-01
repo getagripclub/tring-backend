@@ -1,5 +1,11 @@
 package club.getagrip.tring.notification
 
+import club.getagrip.tring.status.ConfigurationReason
+import club.getagrip.tring.status.ConfigurationState
+import club.getagrip.tring.status.ModuleId
+import club.getagrip.tring.status.ModuleStatusRegistry
+import club.getagrip.tring.status.RuntimeReason
+import club.getagrip.tring.status.RuntimeState
 import com.google.auth.oauth2.ServiceAccountCredentials
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -36,6 +42,7 @@ internal interface PushTransport {
 @ConditionalOnProperty(prefix = "tring.push", name = ["enabled"], havingValue = "true")
 internal class FcmPushTransport(
     environment: Environment,
+    private val moduleStatus: ModuleStatusRegistry? = null,
 ) : PushTransport {
     private val project =
         environment.getProperty("TRING_FCM_PROJECT_ID")?.takeIf {
@@ -58,6 +65,20 @@ internal class FcmPushTransport(
     override val available: Boolean = credentials != null
 
     init {
+        when {
+            available -> {
+                moduleStatus?.configure(ModuleId.FCM, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+            }
+
+            environment.getProperty("TRING_FCM_PROJECT_ID").isNullOrBlank() ||
+                environment.getProperty("GOOGLE_APPLICATION_CREDENTIALS").isNullOrBlank() -> {
+                moduleStatus?.configure(ModuleId.FCM, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
+            }
+
+            else -> {
+                moduleStatus?.configure(ModuleId.FCM, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
+            }
+        }
         if (!available) log.warn("Tring push system is not enabled; check TRING_FCM_PROJECT_ID and GOOGLE_APPLICATION_CREDENTIALS")
     }
 
@@ -65,8 +86,11 @@ internal class FcmPushTransport(
         try {
             val account = credentials
             account?.refreshIfExpired()
-            account?.accessToken?.tokenValue != null
+            (account?.accessToken?.tokenValue != null).also {
+                if (!it) moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.AUTHORIZATION_FAILED)
+            }
         } catch (_: Exception) {
+            moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.AUTHORIZATION_FAILED)
             log.warn("Push authorization failed")
             false
         }
@@ -107,6 +131,11 @@ internal class FcmPushTransport(
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(mapOf("message" to message))))
                     .build()
             val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+            when (response.statusCode()) {
+                in 200..299 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+                401, 403 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.AUTHORIZATION_FAILED)
+                429, in 500..599 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+            }
             when {
                 response.statusCode() in 200..299 -> SendOutcome.SENT
 
@@ -131,6 +160,7 @@ internal class FcmPushTransport(
                 else -> SendOutcome.FAILED
             }
         } catch (_: Exception) {
+            moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
             log.warn("Push send failed")
             SendOutcome.FAILED
         }
