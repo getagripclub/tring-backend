@@ -93,6 +93,48 @@ class CompatibleMigrationTest(unittest.TestCase):
         target = self.commit({"src/main/kotlin/Fixture.kt": "normal"})
         self.expect("automatic", self.base, target)
 
+    def test_safe_health_config_only(self):
+        base = self.commit({COMPANION: "spring.datasource.url=jdbc:postgresql://localhost/fixture\n"})
+        health = ("management.endpoint.health.show-details=never\n"
+                  "management.endpoint.health.show-components=never\n"
+                  "management.endpoint.health.group.readiness.include=readinessState,db\n")
+        target = self.commit({COMPANION: "spring.datasource.url=jdbc:postgresql://localhost/fixture\n"
+                              "# Health checks\n" + health})
+        self.expect("automatic", base, target)
+        self.expect("operator-required", self.base, target)
+
+    def test_unsafe_config_still_requires_review(self):
+        base_text = ("spring.datasource.url=jdbc:postgresql://localhost/fixture\n"
+                     "tring.auth.jwt-secret=fixture\n")
+        base = self.commit({COMPANION: base_text})
+        health = "management.endpoint.health.show-details=never\n"
+        for config in (
+            base_text.replace("localhost", "other") + health,
+            base_text.replace("jwt-secret=fixture", "jwt-secret=changed") + health,
+            base_text + "spring.flyway.enabled=false\n" + health,
+            base_text + "management.endpoint.health.show-details=always\n",
+            base_text + "management.endpoint.health.group.readiness.include=readinessState\n",
+            base_text + health + "management.endpoint.health.show-details=always\n",
+            base_text + health + "management.endpoint.health.showDetails=always\n",
+            base_text + "#---\n" + health,
+            base_text + "spring.config.import=optional:file:/fixture\n" + health,
+            base_text + "management.endpoint.health.show-details\\=never\n",
+            base_text + "management.endpoint.health.show-details:never\n",
+        ):
+            self.git("checkout", "-q", "--detach", base)
+            target = self.commit({COMPANION: config})
+            self.expect("operator-required", base, target)
+        self.git("checkout", "-q", "--detach", base)
+        target = self.commit({COMPANION: base_text + health, f"{ROOT}/V15__unknown.sql": "SELECT 15;"})
+        self.expect("operator-required", base, target)
+        self.git("checkout", "-q", "--detach", base)
+        target = self.commit({COMPANION: base_text + health, "compose.yml": "changed"})
+        self.expect("operator-required", base, target)
+        self.git("checkout", "-q", "--detach", base)
+        safe = self.commit({COMPANION: base_text + health})
+        removed = self.commit({COMPANION: base_text})
+        self.expect("operator-required", safe, removed)
+
     def test_exact_contiguous_review_with_companion(self):
         companion = {"path": COMPANION, "before": fp("old\n"), "after": fp("new\n")}
         target, _ = self.reviewed(last=17, companions=[companion], **{COMPANION: "new\n"})

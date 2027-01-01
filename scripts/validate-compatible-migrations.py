@@ -10,6 +10,21 @@ import subprocess
 import sys
 
 MANIFEST = "deployment/reviewed-migrations.json"
+APPLICATION_PROPERTIES = "src/main/resources/application.properties"
+# Only explicitly reviewed, non-schema health configuration can change without
+# an operator. These values preserve public redaction and DB readiness checks.
+SAFE_HEALTH_PROPERTIES = {
+    "management.endpoint.health.show-details": "never",
+    "management.endpoint.health.show-components": "never",
+    "management.endpoint.health.probes.enabled": "true",
+    "management.endpoint.health.group.liveness.include": "livenessState",
+    "management.endpoint.health.group.readiness.include": "readinessState,db",
+    "management.endpoint.health.group.optional.include": "optionalModules",
+    "management.endpoint.health.group.optional.status.order": "DOWN,OUT_OF_SERVICE,DEGRADED,UNKNOWN,UP",
+    "management.endpoint.health.group.optional.status.http-mapping.degraded": "200",
+    "management.endpoint.health.group.optional.status.http-mapping.down": "503",
+    "management.endpoint.health.group.optional.status.http-mapping.out-of-service": "503",
+}
 MIGRATION_ROOT = "src/main/resources/db/migration"
 MIGRATION_FILE = re.compile(r"src/main/resources/db/migration/V([1-9][0-9]*)__[A-Za-z0-9_]+\.sql")
 LEGACY_BASELINE = re.compile(r"src/main/resources/db/migration/B[1-9][0-9]*__[A-Za-z0-9_]+\.sql")
@@ -127,6 +142,43 @@ def is_tooling(path):
 
 def protected(path):
     return any(under(path, name) for name in PROTECTED)
+
+
+def simple_properties(repo, entry):
+    """Recognize only a deliberately small, unambiguous properties syntax.
+
+    Do not approximate Spring's full parser: escapes, continuation, multi-document
+    markers, duplicate/relaxed-name aliases and ambiguous syntax fail closed.
+    """
+    if entry is None or entry.kind != "blob" or entry.mode != "100644":
+        return None
+    raw = blob(repo, entry)
+    if len(raw) > 1024 * 1024 or re.search(rb"[^\x20-\x7e\n]", raw) or b"\\" in raw:
+        return None
+    values = {}
+    names = set()
+    for line in raw.decode("ascii").split("\n"):
+        if not line or line.startswith("# "):
+            continue
+        match = re.fullmatch(r"([A-Za-z0-9_.-]+)=(.*)", line)
+        if not match:
+            return None
+        key, value = match.groups()
+        normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+        if normalized in names:
+            return None
+        names.add(normalized)
+        values[key] = value
+    return values
+
+
+def safe_runtime_config_only(repo, before, after):
+    old, new = simple_properties(repo, before), simple_properties(repo, after)
+    if old is None or new is None:
+        return False
+    changed = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+    return all(key in SAFE_HEALTH_PROPERTIES and new.get(key) == SAFE_HEALTH_PROPERTIES[key]
+               for key in changed)
 
 
 def is_companion(path):
@@ -275,6 +327,13 @@ def classify(repo, current, target, tooling_revision=None):
         return "operator-required"
     runtime_changes = {p for p in changed if protected(p) and not is_tooling(p)} - new_sql
     if not new_sql:
+        # Schema detection is based on actual migration paths. Independently,
+        # permit reviewed safe runtime-only changes; other protected changes
+        # still require operator review. A migration continues to require exact
+        # companion fingerprints, even for otherwise safe settings.
+        if APPLICATION_PROPERTIES in runtime_changes and safe_runtime_config_only(
+                repo, old.get(APPLICATION_PROPERTIES), new.get(APPLICATION_PROPERTIES)):
+            runtime_changes.remove(APPLICATION_PROPERTIES)
         return "operator-required" if runtime_changes or MANIFEST in changed else "automatic"
 
     old_versions, new_versions = migration_versions(old), migration_versions(new)

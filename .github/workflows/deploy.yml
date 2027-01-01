@@ -48,7 +48,7 @@ jobs:
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           if [[ "$mode" == operator-required ]]; then
-            printf '## Verified, operator migration required\nProtected schema/runtime changes detected. Automatic SSH deploy is skipped; this run has **not deployed** this revision. Use the separately approved migration procedure only.\n' >> "$GITHUB_STEP_SUMMARY"
+            printf '## Verified, operator review required\nProtected schema, runtime configuration, or deployment-tooling changes require review. Automatic SSH deploy is skipped; this run has **not deployed** this revision. Review the relevant change and use the corresponding approved procedure; only actual schema migrations require the migration procedure.\n' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$mode" == verification-only ]]; then
             printf '## Verified, no application deployment needed\nOnly explicitly listed CI/policy/documentation files changed. Automatic SSH deploy is skipped; this run has **not deployed** this revision.\n' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$mode" == migration-automatic ]]; then
