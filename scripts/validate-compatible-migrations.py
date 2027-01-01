@@ -61,6 +61,7 @@ TOOLING = frozenset({
     "scripts/tring-reviewed-rls-migration.sh",
     "scripts/tring-reviewed-rls-migration.test.py",
     "scripts/tring-router.conf.template",
+    "scripts/tring-router-prefix.test.py",
     "scripts/test-reviewed-sql-migration.sh",
     "scripts/validate-compatible-migrations.py",
     "scripts/validate-compatible-migrations.test.py",

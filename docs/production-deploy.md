@@ -46,6 +46,12 @@ V12 최초 자동 배포 이후부터 두 앱 슬롯(`app`, `app-green`)에 동�
 
 - 요청 drain, Spring Boot SIGTERM 종료 및 실제 운영 로그 근거: [블루그린 배포와 Graceful Shutdown](graceful-shutdown.md).
 
+### Tunnel에서 전용 라우터 직접 연결
+
+Cloudflare Tunnel의 HTTP upstream을 루프백 전용 라우터 http://127.0.0.1:18090으로 지정할 수 있다. 라우터는 기존 내부/배포 검사 경로와 공개 /dday/ 접두사 경로를 모두 지원한다. 공개 경로는 접두사를 제거하고 기존 API와 같은 HTTP method, query string, 본문 및 세션 헤더를 전달한다. Blue/Green 활성 슬롯 및 X-Tring-Slot 응답은 기존 라우터 전환으로 관리한다. Cloudflare의 공개 경로 허용 정책은 그대로 유지한다.
+
+먼저 CI와 검토된 고정 라우터 템플릿 설치를 완료하고 기존 활성 슬롯으로 새 설정을 검증한다. 이후 Tunnel 목적지를 변경하고 HTTPS 공개 ping 및 비인증 요청 거부, 내부 라우터의 상태를 확인한다. 성공한 뒤에만 공유 Nginx의 트링 외부 HTTP 프록시 규칙을 차단한다. 다른 서비스의 포트와 라우트는 유지하며 실패 시 기존 Tunnel 목적지 및 설정을 복원한다. 공개 API의 관리자·문서 접근 범위를 넓히지 않는다.
+
 ## 검토된 호환 DB migration 자동 배포
 
 일반적인 호환 migration은 별도 운영자 승인 단계를 반복하지 않는다. 같은 PR에 deployment/reviewed-migrations.json 항목을 추가한다. SQL의 Git blob SHA-256, 최소 호환 revision/schema, 보호 companion 파일의 변경 전후 SHA-256과 mode, 필요한 환경 변수, 이유와 호환성 검증 근거를 함께 검토한다. 현재 required_env는 태그 이름 인덱스 키만 허용하며 새 환경 요구는 별도 도구 검토가 필요하다. SQL 파일 이름/키워드만으로 안전성을 추정하지 않는다. 기존 migration과 검토 기록은 불변이며, 데이터 삭제/기존 권한 변경/미검토 SQL/도구 변경 등은 별도 운영 계획을 유지한다.
