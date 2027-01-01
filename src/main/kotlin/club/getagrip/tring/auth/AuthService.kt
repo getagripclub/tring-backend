@@ -1,5 +1,8 @@
 package club.getagrip.tring.auth
 
+import club.getagrip.tring.status.ModuleStatusRegistry
+import club.getagrip.tring.status.RuntimeReason
+import club.getagrip.tring.status.RuntimeState
 import club.getagrip.tring.time.StorageClock
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DuplicateKeyException
@@ -25,6 +28,7 @@ class AuthService(
     private val providerRevocation: ProviderAccountRevocation,
     private val transactionScope: TransactionUserScope,
     transactionManager: PlatformTransactionManager,
+    private val moduleStatus: ModuleStatusRegistry? = null,
 ) {
     private val transactions = TransactionTemplate(transactionManager)
 
@@ -168,10 +172,13 @@ class AuthService(
         request: OAuthLoginRequest,
     ): OAuthIdentity =
         try {
-            identities.verify(provider, request, oauthProperties.clientIds(provider))
+            identities.verify(provider, request, oauthProperties.clientIds(provider)).also {
+                moduleStatus?.observe(provider.loginModule, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+            }
         } catch (_: OAuthTokenRejectedException) {
             throw InvalidOAuthTokenException()
         } catch (ex: OAuthProviderUnavailableException) {
+            moduleStatus?.observe(provider.loginModule, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
             log.warn("{} sign-in is unavailable ({})", provider.displayName, ex.javaClass.simpleName)
             throw OAuthSignInUnavailableException(provider)
         }

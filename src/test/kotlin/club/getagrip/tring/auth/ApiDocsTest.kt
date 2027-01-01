@@ -67,6 +67,7 @@ class ApiDocsLocalProfileTest {
                 "/ddays/{id}/tags" to setOf("get", "put"),
                 "/holidays" to setOf("get"),
                 "/admin/holidays/sync" to setOf("post"),
+                "/admin/system/status" to setOf("get"),
                 "/schedules" to setOf("get"),
             )
         assertThat(paths.size()).isEqualTo(expectedMethods.size)
@@ -78,6 +79,10 @@ class ApiDocsLocalProfileTest {
                 assertThat(item.path(method).isObject).describedAs("$method $path").isTrue()
             }
         }
+        val moduleStatus = paths.path("/admin/system/status").path("get")
+        assertThat(moduleStatus.path("security").toString()).contains("bearer")
+        assertThat(moduleStatus.path("description").asString()).contains("ADMIN_API_TOKEN")
+        assertThat(moduleStatus.path("responses").has("200")).isTrue()
         for (method in listOf("put", "delete")) {
             val operation = paths.path("/devices/push-subscription").path(method)
             assertThat(operation.path("security").toString()).contains("bearer")

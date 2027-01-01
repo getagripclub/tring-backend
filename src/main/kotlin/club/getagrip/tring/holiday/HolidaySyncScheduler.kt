@@ -2,6 +2,10 @@ package club.getagrip.tring.holiday
 
 import club.getagrip.tring.alert.DiscordErrorAlerts
 import club.getagrip.tring.alert.ErrorAlertKind
+import club.getagrip.tring.status.ModuleId
+import club.getagrip.tring.status.ModuleStatusRegistry
+import club.getagrip.tring.status.RuntimeReason
+import club.getagrip.tring.status.RuntimeState
 import org.slf4j.LoggerFactory
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
@@ -13,6 +17,7 @@ class HolidaySyncScheduler(
     private val syncService: HolidaySyncService,
     private val alerts: DiscordErrorAlerts,
     private val properties: HolidayProperties,
+    private val moduleStatus: ModuleStatusRegistry? = null,
 ) {
     @Scheduled(cron = "\${tring.holidays.sync-cron:0 0 0 * * *}", zone = "Asia/Seoul")
     fun syncUpcomingYears() {
@@ -22,11 +27,15 @@ class HolidaySyncScheduler(
         }
         try {
             if (syncService.syncUpcomingYears().any { it.status == HolidaySyncStatus.FAILED }) {
-                alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
+                if (moduleStatus == null) alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
             }
         } catch (ex: Exception) {
             log.error("Korean holiday sync failed ({})", ex.javaClass.simpleName)
-            alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
+            if (moduleStatus == null) {
+                alerts.notify(ErrorAlertKind.HOLIDAY_SYNC)
+            } else {
+                moduleStatus.observe(ModuleId.HOLIDAY_SYNC, RuntimeState.DOWN, RuntimeReason.OPERATION_FAILED)
+            }
         }
     }
 

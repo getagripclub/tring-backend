@@ -1,0 +1,98 @@
+package club.getagrip.tring.status
+
+import club.getagrip.tring.alert.ErrorAlertKind
+import club.getagrip.tring.notification.FcmPushTransport
+import club.getagrip.tring.time.StorageClock
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.mock.env.MockEnvironment
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+class ModuleStatusRegistryTest {
+    private val now = MutableClock()
+    private val events = mutableListOf<Any>()
+    private val registry = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher { events.add(it) })
+
+    @Test
+    fun `configuration and real observations are distinct with deduplication and recovery`() {
+        registry.configure(ModuleId.GOOGLE_LOGIN, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+        registry.configure(ModuleId.EMAIL, ConfigurationState.DISABLED, ConfigurationReason.INTENTIONALLY_DISABLED)
+        registry.configure(ModuleId.DISCORD, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
+        registry.startReporting()
+        assertThat(state(ModuleId.GOOGLE_LOGIN).runtime).isEqualTo(RuntimeState.UNKNOWN)
+        assertThat(events).containsExactly(ModuleTransition(ModuleId.DISCORD, false, true))
+        registry.observe(ModuleId.EMAIL, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+        assertThat(state(ModuleId.EMAIL).runtime).isEqualTo(RuntimeState.UNKNOWN)
+        now.advance()
+        registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+        val success = state(ModuleId.GOOGLE_LOGIN).lastSuccessAt
+        now.advance()
+        registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+        val bad = state(ModuleId.GOOGLE_LOGIN)
+        now.advance()
+        registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+        assertThat(state(ModuleId.GOOGLE_LOGIN).changedAt).isEqualTo(bad.changedAt)
+        assertThat(state(ModuleId.GOOGLE_LOGIN).lastCheckedAt).isAfter(bad.lastCheckedAt)
+        assertThat(state(ModuleId.GOOGLE_LOGIN).lastSuccessAt).isEqualTo(success)
+        now.advance()
+        registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+        assertThat(events).containsExactly(
+            ModuleTransition(ModuleId.DISCORD, false, true),
+            ModuleTransition(ModuleId.GOOGLE_LOGIN, false, false),
+            ModuleTransition(ModuleId.GOOGLE_LOGIN, true, false),
+        )
+        assertThat(state(ModuleId.GOOGLE_LOGIN).lastSuccessAt).isEqualTo(now.instant())
+    }
+
+    @Test
+    fun `a candidate process cannot replace the active instance snapshot`() {
+        registry.configure(ModuleId.EMAIL, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+        registry.observe(ModuleId.EMAIL, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+        val candidate = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher {})
+        candidate.configure(ModuleId.EMAIL, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
+        assertThat(candidate.snapshot().instanceId).isNotEqualTo(registry.snapshot().instanceId)
+        assertThat(state(ModuleId.EMAIL).runtime).isEqualTo(RuntimeState.UP)
+        assertThat(candidate.snapshot().modules.size).isEqualTo(ModuleId.entries.size)
+        for (module in ModuleId.entries) {
+            assertThat(ErrorAlertKind.valueOf("MODULE_${module.name}_UNAVAILABLE").name.length).isLessThanOrEqualTo(64)
+            assertThat(ErrorAlertKind.valueOf("MODULE_${module.name}_RECOVERED").name.length).isLessThanOrEqualTo(64)
+        }
+    }
+
+    @Test
+    fun `FCM malformed or missing credentials are not a live provider check`() {
+        val missing = FcmPushTransport(MockEnvironment(), registry)
+        assertThat(missing.available).isFalse()
+        assertThat(state(ModuleId.FCM).configuration).isEqualTo(ConfigurationState.MISSING)
+        val invalid =
+            FcmPushTransport(
+                MockEnvironment()
+                    .withProperty("TRING_FCM_PROJECT_ID", "invalid/path")
+                    .withProperty("GOOGLE_APPLICATION_CREDENTIALS", "not-a-real-file"),
+                registry,
+            )
+        assertThat(invalid.available).isFalse()
+        assertThat(state(ModuleId.FCM).configuration).isEqualTo(ConfigurationState.INVALID)
+        assertThat(state(ModuleId.FCM).runtime).isEqualTo(RuntimeState.UNKNOWN)
+    }
+
+    private fun state(module: ModuleId) = registry.snapshot().modules.single { it.module == module }
+
+    private class MutableClock : Clock() {
+        private var value = Instant.parse("2027-01-01T00:00:00Z")
+
+        fun advance() {
+            value = value.plusSeconds(1)
+        }
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = value
+    }
+}

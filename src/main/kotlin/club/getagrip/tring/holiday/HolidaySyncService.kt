@@ -1,5 +1,11 @@
 package club.getagrip.tring.holiday
 
+import club.getagrip.tring.status.ConfigurationReason
+import club.getagrip.tring.status.ConfigurationState
+import club.getagrip.tring.status.ModuleId
+import club.getagrip.tring.status.ModuleStatusRegistry
+import club.getagrip.tring.status.RuntimeReason
+import club.getagrip.tring.status.RuntimeState
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -12,14 +18,39 @@ class HolidaySyncService(
     private val repository: HolidayRepository,
     private val properties: HolidayProperties,
     private val clock: Clock,
+    private val moduleStatus: ModuleStatusRegistry? = null,
 ) {
+    init {
+        if (properties.syncEnabled()) {
+            moduleStatus?.configure(ModuleId.HOLIDAY_SYNC, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+        } else {
+            moduleStatus?.configure(ModuleId.HOLIDAY_SYNC, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
+        }
+    }
+
     fun syncUpcomingYears(): List<HolidayYearSync> {
         ensureEnabled()
         val start = Year.now(clock).value
-        return (0..YEARS_AHEAD).map { offset -> syncYear(start + offset) }
+        return (0..YEARS_AHEAD).map { offset -> syncYearInternal(start + offset) }.also { results ->
+            report(results.any { it.status == HolidaySyncStatus.FAILED })
+        }
     }
 
-    fun syncYear(year: Int): HolidayYearSync {
+    fun syncYear(year: Int): HolidayYearSync =
+        syncYearInternal(year).also { result ->
+            // An invalid administrative input is not an upstream outage.
+            if (year in HOLIDAY_YEAR_MIN..HOLIDAY_YEAR_MAX) report(result.status == HolidaySyncStatus.FAILED)
+        }
+
+    private fun report(failed: Boolean) {
+        moduleStatus?.observe(
+            ModuleId.HOLIDAY_SYNC,
+            if (failed) RuntimeState.DOWN else RuntimeState.UP,
+            if (failed) RuntimeReason.OPERATION_FAILED else RuntimeReason.SUCCEEDED,
+        )
+    }
+
+    private fun syncYearInternal(year: Int): HolidayYearSync {
         ensureEnabled()
         return try {
             if (year !in HOLIDAY_YEAR_MIN..HOLIDAY_YEAR_MAX) {

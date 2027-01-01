@@ -1,5 +1,6 @@
 package club.getagrip.tring.auth
 
+import club.getagrip.tring.status.ModuleStatusRegistry
 import club.getagrip.tring.time.StorageClock
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
@@ -41,6 +42,7 @@ class OAuthConfig {
         clock: StorageClock,
         properties: OAuthProperties,
         environment: Environment,
+        moduleStatus: ModuleStatusRegistry,
     ): AppleAccountRevocation {
         val http = oauthRestClient()
         val utc = clock.asClock()
@@ -50,6 +52,7 @@ class OAuthConfig {
             IdTokenVerifier(HttpJwksKeySource(http, utc), utc),
             AppleRevocationCredentials.resolve(environment, properties),
             utc,
+            moduleStatus,
         )
     }
 
@@ -60,7 +63,8 @@ class OAuthConfig {
     ): ProviderAccountRevocation = ProviderAccountRevocation(apple, kakao)
 
     @Bean
-    fun kakaoAccountRevocation(): KakaoAccountRevocation = KakaoAccountRevocation(oauthRestClient())
+    fun kakaoAccountRevocation(moduleStatus: ModuleStatusRegistry): KakaoAccountRevocation =
+        KakaoAccountRevocation(oauthRestClient(), moduleStatus)
 
     private fun oauthRestClient(): RestClient {
         val httpClient =

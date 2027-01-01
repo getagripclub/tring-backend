@@ -23,6 +23,14 @@ class AppleRevocationCredentials(
 ) {
     override fun toString(): String = "AppleRevocationCredentials([redacted])"
 
+    internal fun hasRequiredSettings(): Boolean =
+        clientId.isNotBlank() &&
+            if (listOf(teamId, keyId, privateKeyBase64).all { it.isBlank() }) {
+                clientSecret.isNotBlank()
+            } else {
+                listOf(teamId, keyId, privateKeyBase64).all { it.isNotBlank() }
+            }
+
     fun secretAt(now: Instant): String? {
         // Only use legacy static secrets when no dynamic key option was configured.
         if (listOf(teamId, keyId, privateKeyBase64).all { it.isBlank() }) return clientSecret.trim().ifEmpty { null }
