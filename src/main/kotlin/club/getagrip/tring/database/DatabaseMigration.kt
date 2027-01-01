@@ -52,10 +52,12 @@ object DatabaseMigration {
                 statement.execute("GRANT SELECT, INSERT ON public.dday_push_delivery TO tring_app")
                 statement.execute("GRANT UPDATE (state, attempts, claim_id, next_attempt_at) ON public.dday_push_delivery TO tring_app")
                 statement.execute(
-                    "REVOKE ALL (user_id, dday_id, occurrence_date, scheduled_at, next_check_at) ON public.dday_push_job FROM PUBLIC, tring_app",
+                    "REVOKE ALL (user_id, dday_id, occurrence_date, scheduled_at, next_check_at, recalculate_from) ON public.dday_push_job FROM PUBLIC, tring_app",
                 )
                 statement.execute("GRANT SELECT, INSERT, DELETE ON public.dday_push_job TO tring_app")
-                statement.execute("GRANT UPDATE (occurrence_date, scheduled_at, next_check_at) ON public.dday_push_job TO tring_app")
+                statement.execute(
+                    "GRANT UPDATE (occurrence_date, scheduled_at, next_check_at, recalculate_from) ON public.dday_push_job TO tring_app",
+                )
                 statement.execute("GRANT SELECT ON public.flyway_schema_history TO tring_app")
                 statement.execute("GRANT SELECT, INSERT ON public.admin_alert TO tring_app")
                 statement.execute("GRANT UPDATE (delivery_status, finished_at) ON public.admin_alert TO tring_app")

@@ -67,6 +67,68 @@ class PushEndpointTest(
     }
 
     @Test
+    fun `scheduler rechecks deadline after slow provider authorization`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(
+            http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status,
+        ).isEqualTo(204)
+        assertThat(http.post("/ddays", """{"name":"private","date":"$today","notificationEnabled":true}""", access).status).isEqualTo(201)
+        var prepared = false
+        var sent = false
+        val provider =
+            object : PushTransport {
+                override fun prepare(): Boolean {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
+                    prepared = true
+                    doReturn(midnight.plusSeconds(901)).`when`(clock).instant()
+                    return true
+                }
+
+                override fun send(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): SendOutcome {
+                    sent = true
+                    return SendOutcome.SENT
+                }
+            }
+        doReturn(midnight.plusSeconds(899)).`when`(clock).instant()
+        PushScheduler(delivery, provider, clock).tick()
+        assertThat(prepared).isTrue()
+        assertThat(sent).isFalse()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery").query(Long::class.java).single()).isZero()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isZero()
+    }
+
+    @Test
+    fun `authorization failure does not consume an eligible reservation`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(
+            http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status,
+        ).isEqualTo(204)
+        assertThat(http.post("/ddays", """{"name":"private","date":"$today","notificationEnabled":true}""", access).status).isEqualTo(201)
+        val provider =
+            object : PushTransport {
+                override fun prepare(): Boolean = false
+
+                override fun send(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): SendOutcome = error("Send must not occur when authorization fails")
+            }
+        doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
+        PushScheduler(delivery, provider, clock).tick()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery").query(Long::class.java).single()).isZero()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isEqualTo(1)
+    }
+
+    @Test
     fun `legacy preference stays off and omitted updates preserve explicit settings`() {
         val access = login(UUID.randomUUID(), UUID.randomUUID()).first
         val created = http.post("/ddays", """{"name":"test","date":"2027-01-02"}""", access)

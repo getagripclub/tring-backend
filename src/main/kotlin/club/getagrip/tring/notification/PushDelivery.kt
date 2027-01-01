@@ -64,7 +64,12 @@ class PushDelivery(
         val now = clock.instant()
         if (!deliveries.lockOwner(owner)) return emptyList()
         val candidate = ddays.notificationCandidate(owner, dday, lock = true) ?: return emptyList()
-        val job = queue.lock(owner, dday) ?: return emptyList()
+        var job = queue.lock(owner, dday) ?: return emptyList()
+        job.recalculateFrom?.let { changedAt ->
+            val rebuilt = candidate.nextOccurrence(changedAt)
+            queue.save(owner, dday, rebuilt)
+            job = rebuilt ?: return emptyList()
+        }
         if (now < job.nextCheckAt) return emptyList()
         val expiry = candidate.dueUntil(job.date, now)
         if (expiry == null) {
@@ -102,7 +107,7 @@ class PushDelivery(
         val now = clock.instant()
         val current = ddays.notificationCandidate(claim.owner, claim.dday, lock = true)
         val job = queue.lock(claim.owner, claim.dday)
-        return job?.date == claim.date && current?.dueUntil(claim.date, now) == claim.expiresAt &&
+        return job?.recalculateFrom == null && job?.date == claim.date && current?.dueUntil(claim.date, now) == claim.expiresAt &&
             deliveries.activeTargets(claim.owner, now).any {
                 it.device == claim.device && it.session == claim.session &&
                     it.value == claim.target &&

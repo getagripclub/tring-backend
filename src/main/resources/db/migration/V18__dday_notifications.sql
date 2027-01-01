@@ -38,10 +38,41 @@ CREATE TABLE dday_push_job (
     occurrence_date DATE NOT NULL,
     scheduled_at TIMESTAMPTZ NOT NULL,
     next_check_at TIMESTAMPTZ NOT NULL,
+    recalculate_from TIMESTAMPTZ,
     CONSTRAINT fk_push_job_dday FOREIGN KEY (user_id, dday_id)
         REFERENCES dday (user_id, id) ON DELETE CASCADE
 );
 CREATE INDEX idx_push_job_due ON dday_push_job (next_check_at, dday_id);
+
+SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
+
+-- Older application slots do not know the queue. Mark schedule changes in the same
+-- transaction, so the next worker can regenerate the reservation without scanning dday.
+CREATE FUNCTION mark_push_job_dirty()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path FROM CURRENT AS $$
+BEGIN
+    IF NOT NEW.notification_enabled THEN
+        DELETE FROM dday_push_job WHERE user_id=NEW.user_id AND dday_id=NEW.id;
+    ELSE
+        INSERT INTO dday_push_job(dday_id,user_id,occurrence_date,scheduled_at,next_check_at,recalculate_from)
+        VALUES (NEW.id,NEW.user_id,NEW.target_date,statement_timestamp(),statement_timestamp(),statement_timestamp())
+        ON CONFLICT (dday_id) DO UPDATE SET next_check_at=EXCLUDED.next_check_at,
+            recalculate_from=EXCLUDED.recalculate_from;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER mark_push_job_dirty AFTER INSERT ON dday
+FOR EACH ROW WHEN (NEW.notification_enabled) EXECUTE FUNCTION mark_push_job_dirty();
+CREATE TRIGGER mark_push_job_dirty_update AFTER UPDATE ON dday FOR EACH ROW
+WHEN ((OLD.notification_enabled OR NEW.notification_enabled) AND
+    ROW(OLD.target_date,OLD.target_time,OLD.notification_enabled,OLD.repeat_frequency,OLD.repeat_interval,
+        OLD.repeat_weekdays,OLD.repeat_day,OLD.repeat_ordinal,OLD.repeat_weekday,OLD.repeat_month,OLD.repeat_start,OLD.repeat_end)
+    IS DISTINCT FROM
+    ROW(NEW.target_date,NEW.target_time,NEW.notification_enabled,NEW.repeat_frequency,NEW.repeat_interval,
+        NEW.repeat_weekdays,NEW.repeat_day,NEW.repeat_ordinal,NEW.repeat_weekday,NEW.repeat_month,NEW.repeat_start,NEW.repeat_end))
+EXECUTE FUNCTION mark_push_job_dirty();
 CREATE TABLE dday_push_delivery (
     user_id UUID NOT NULL,
     dday_id UUID NOT NULL,
@@ -75,7 +106,6 @@ CREATE POLICY push_delivery_owner ON dday_push_delivery FOR ALL TO tring_app
     WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
 ALTER TABLE dday_push_delivery ENABLE ROW LEVEL SECURITY;
 
-SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
 CREATE FUNCTION register_device_push(session UUID, target_value TEXT, target_type VARCHAR)
 RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
 DECLARE
@@ -152,4 +182,5 @@ GRANT SELECT,DELETE ON device_push_subscription TO tring_app;
 GRANT SELECT,INSERT ON dday_push_delivery TO tring_app;
 GRANT UPDATE (state,attempts,claim_id,next_attempt_at) ON dday_push_delivery TO tring_app;
 GRANT SELECT,INSERT,DELETE ON dday_push_job TO tring_app;
-GRANT UPDATE (occurrence_date,scheduled_at,next_check_at) ON dday_push_job TO tring_app;
+GRANT UPDATE (occurrence_date,scheduled_at,next_check_at,recalculate_from) ON dday_push_job TO tring_app;
+REVOKE ALL ON FUNCTION mark_push_job_dirty() FROM PUBLIC;

@@ -49,6 +49,7 @@ import javax.sql.DataSource
 class DdayRlsContextTest(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val ddays: DdayService,
+    @Autowired private val pushDelivery: club.getagrip.tring.notification.PushDelivery,
     @Autowired private val backfill: DdayNameBackfillService,
     @Autowired private val dataSource: DataSource,
     @Autowired transactionManager: PlatformTransactionManager,
@@ -135,6 +136,65 @@ class DdayRlsContextTest(
                 .query(String::class.java)
                 .single()
             assertThat(jdbc.sql("SELECT count(*) FROM device_push_subscription").query(Long::class.java).single()).isZero()
+        }
+    }
+
+    @Test
+    fun `legacy slot date update marks reservation dirty and worker repairs it as runtime role`() {
+        val user = login()
+        val created = http.post("/ddays", """{"name":"private","date":"2099-12-31","notificationEnabled":true}""", user.access)
+        assertThat(created.status).isEqualTo(201)
+        val id = UUID.fromString(mapper.readTree(created.body).path("id").asString())
+
+        fun asOwner(action: () -> Unit) {
+            tx.executeWithoutResult {
+                jdbc
+                    .sql("SELECT set_config('app.user_id',:owner,true)")
+                    .param("owner", user.id.toString())
+                    .query(String::class.java)
+                    .single()
+                action()
+            }
+        }
+        asOwner {
+            assertThat(
+                jdbc
+                    .sql("SELECT recalculate_from IS NULL FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
+            // V17-compatible SQL, with no knowledge of the push queue.
+            assertThat(
+                jdbc
+                    .sql("UPDATE dday SET target_date=DATE '2099-12-30' WHERE id=:id")
+                    .param("id", id)
+                    .update(),
+            ).isEqualTo(1)
+            assertThat(
+                jdbc
+                    .sql("SELECT recalculate_from IS NOT NULL FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
+        }
+        assertThat(pushDelivery.claim(user.id, id)).isEmpty()
+        asOwner {
+            assertThat(
+                jdbc
+                    .sql("SELECT occurrence_date FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(LocalDate::class.java)
+                    .single(),
+            ).isEqualTo(LocalDate.of(2099, 12, 30))
+            assertThat(
+                jdbc
+                    .sql("SELECT recalculate_from IS NULL FROM dday_push_job WHERE dday_id=:id")
+                    .param("id", id)
+                    .query(Boolean::class.java)
+                    .single(),
+            ).isTrue()
         }
     }
 
@@ -725,6 +785,7 @@ private class RlsFixture : AutoCloseable {
                 "push_due_jobs()",
                 "cleanup_push_deliveries()",
                 "invalidate_device_push_session()",
+                "mark_push_job_dirty()",
             )) {
                 statement.execute("ALTER FUNCTION $schema.$signature OWNER TO $migrationRole")
             }
@@ -748,7 +809,9 @@ private class RlsFixture : AutoCloseable {
             statement.execute("GRANT SELECT, INSERT ON $schema.dday_push_delivery TO $role")
             statement.execute("GRANT UPDATE (state, attempts, claim_id, next_attempt_at) ON $schema.dday_push_delivery TO $role")
             statement.execute("GRANT SELECT, INSERT, DELETE ON $schema.dday_push_job TO $role")
-            statement.execute("GRANT UPDATE (occurrence_date, scheduled_at, next_check_at) ON $schema.dday_push_job TO $role")
+            statement.execute(
+                "GRANT UPDATE (occurrence_date, scheduled_at, next_check_at, recalculate_from) ON $schema.dday_push_job TO $role",
+            )
             statement.execute("GRANT SELECT ON $schema.flyway_schema_history TO $role")
         }
     }

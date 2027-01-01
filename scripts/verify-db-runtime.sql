@@ -85,6 +85,7 @@ BEGIN
        has_table_privilege(current_user,'public.dday_push_job','UPDATE,TRUNCATE') OR
        has_column_privilege(current_user,'public.dday_push_job','user_id','UPDATE') OR
        NOT has_column_privilege(current_user,'public.dday_push_job','next_check_at','UPDATE') OR
+       NOT has_column_privilege(current_user,'public.dday_push_job','recalculate_from','UPDATE') OR
        NOT has_function_privilege(current_user,'public.register_device_push(uuid,text,character varying)','EXECUTE') OR
        NOT has_function_privilege(current_user,'public.push_due_jobs()','EXECUTE') OR
        has_function_privilege(current_user,'public.invalidate_device_push_session()','EXECUTE') THEN

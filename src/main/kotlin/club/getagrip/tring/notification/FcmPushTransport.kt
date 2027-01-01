@@ -21,6 +21,11 @@ import java.time.Duration
 import java.time.Instant
 
 internal interface PushTransport {
+    val available: Boolean get() = true
+
+    // Credential refresh may block. Do it before revalidating the claim and its deadline.
+    fun prepare(): Boolean = true
+
     fun send(
         claim: PushClaim,
         now: Instant,
@@ -33,15 +38,39 @@ internal class FcmPushTransport(
     environment: Environment,
 ) : PushTransport {
     private val project =
-        requireNotNull(environment.getProperty("TRING_FCM_PROJECT_ID")).also {
-            require(it.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]"))) { "Invalid FCM project ID" }
+        environment.getProperty("TRING_FCM_PROJECT_ID")?.takeIf {
+            it.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]"))
         }
     private val credentials =
-        runCatching {
-            Files.newInputStream(Path.of(requireNotNull(environment.getProperty("GOOGLE_APPLICATION_CREDENTIALS")))).use {
-                ServiceAccountCredentials.fromStream(it).createScoped(listOf("https://www.googleapis.com/auth/firebase.messaging"))
-            }
-        }.getOrElse { throw IllegalStateException("Invalid configured FCM credentials") }
+        if (project == null) {
+            null
+        } else {
+            runCatching {
+                Files.newInputStream(Path.of(requireNotNull(environment.getProperty("GOOGLE_APPLICATION_CREDENTIALS")))).use {
+                    val account = ServiceAccountCredentials.fromStream(it)
+                    require(account.tokenServerUri == URI.create("https://oauth2.googleapis.com/token"))
+                    account
+                        .createScoped(listOf("https://www.googleapis.com/auth/firebase.messaging"))
+                        .createWithCustomRetryStrategy(false)
+                }
+            }.getOrNull()
+        }
+    override val available: Boolean = credentials != null
+
+    init {
+        if (!available) log.warn("Tring push system is not enabled; check TRING_FCM_PROJECT_ID and GOOGLE_APPLICATION_CREDENTIALS")
+    }
+
+    override fun prepare(): Boolean =
+        try {
+            val account = credentials
+            account?.refreshIfExpired()
+            account?.accessToken?.tokenValue != null
+        } catch (_: Exception) {
+            log.warn("Push authorization failed")
+            false
+        }
+
     private val http =
         HttpClient
             .newBuilder()
@@ -49,17 +78,18 @@ internal class FcmPushTransport(
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
     private val mapper = JsonMapper.builder().build()
-    private val uri = URI.create("https://fcm.googleapis.com/v1/projects/$project/messages:send")
+    private val uri = project?.let { URI.create("https://fcm.googleapis.com/v1/projects/$it/messages:send") }
 
     override fun send(
         claim: PushClaim,
         now: Instant,
     ): SendOutcome {
-        val remaining = Duration.between(now, claim.expiresAt).seconds
+        val endpoint = uri ?: return SendOutcome.FAILED
+        // Android/Web TTL is relative to provider acceptance; reserve the request timeout.
+        val remaining = Duration.between(now, claim.expiresAt).seconds - 5
         if (remaining <= 0) return SendOutcome.FAILED
         return try {
-            credentials.refreshIfExpired()
-            val token = credentials.accessToken?.tokenValue ?: return SendOutcome.FAILED
+            val token = credentials?.accessToken?.tokenValue ?: return SendOutcome.FAILED
             val message =
                 mapOf(
                     (if (claim.kind == PushTargetKind.FID) "fid" else "token") to claim.target,
@@ -70,7 +100,7 @@ internal class FcmPushTransport(
                 )
             val request =
                 HttpRequest
-                    .newBuilder(uri)
+                    .newBuilder(endpoint)
                     .timeout(Duration.ofSeconds(5))
                     .header("Authorization", "Bearer $token")
                     .header("Content-Type", "application/json")
@@ -101,8 +131,13 @@ internal class FcmPushTransport(
                 else -> SendOutcome.FAILED
             }
         } catch (_: Exception) {
+            log.warn("Push send failed")
             SendOutcome.FAILED
         }
+    }
+
+    private companion object {
+        val log = LoggerFactory.getLogger(FcmPushTransport::class.java)
     }
 }
 
@@ -127,11 +162,20 @@ internal class PushScheduler(
 ) {
     @Scheduled(fixedDelay = 5_000, scheduler = "pushTaskScheduler")
     fun tick() {
+        if (!transport.available) return
+        val jobs = delivery.due()
+        if (jobs.isEmpty() || !transport.prepare()) return
         val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
-        for (job in delivery.due()) {
+        for (job in jobs) {
             try {
                 for (claim in delivery.claim(job.owner, job.dday)) {
-                    val result = if (delivery.stillCurrent(claim)) transport.send(claim, clock.instant()) else SendOutcome.FAILED
+                    val result =
+                        if (delivery.stillCurrent(claim)) {
+                            val now = clock.instant()
+                            if (now < claim.expiresAt) transport.send(claim, now) else SendOutcome.FAILED
+                        } else {
+                            SendOutcome.FAILED
+                        }
                     delivery.finish(claim, result)
                 }
             } catch (ex: Exception) {

@@ -4,6 +4,7 @@ import club.getagrip.tring.dday.NotificationCandidate
 import club.getagrip.tring.dday.StoredDday
 import club.getagrip.tring.time.StoredInstants
 import club.getagrip.tring.time.utcInstant
+import club.getagrip.tring.time.utcInstantOrNull
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.time.Instant
@@ -14,6 +15,7 @@ internal data class PushJob(
     val date: LocalDate,
     val scheduledAt: Instant,
     val nextCheckAt: Instant,
+    val recalculateFrom: Instant? = null,
 )
 
 internal data class DuePushJob(
@@ -80,8 +82,9 @@ class PushQueueRepository(
         dday: UUID,
     ): PushJob? =
         jdbc
-            .sql("SELECT occurrence_date,scheduled_at,next_check_at FROM dday_push_job WHERE user_id=:owner AND dday_id=:dday FOR UPDATE")
-            .param("owner", owner)
+            .sql(
+                "SELECT occurrence_date,scheduled_at,next_check_at,recalculate_from FROM dday_push_job WHERE user_id=:owner AND dday_id=:dday FOR UPDATE",
+            ).param("owner", owner)
             .param("dday", dday)
             .query {
                 rs,
@@ -91,6 +94,7 @@ class PushQueueRepository(
                     rs.getObject("occurrence_date", LocalDate::class.java),
                     rs.utcInstant("scheduled_at"),
                     rs.utcInstant("next_check_at"),
+                    rs.utcInstantOrNull("recalculate_from"),
                 )
             }.optional()
             .orElse(null)
@@ -127,7 +131,7 @@ class PushQueueRepository(
                 INSERT INTO dday_push_job (dday_id,user_id,occurrence_date,scheduled_at,next_check_at)
                 VALUES (:dday,:owner,:date,:scheduled,:next)
                 ON CONFLICT (dday_id) DO UPDATE SET occurrence_date=EXCLUDED.occurrence_date,
-                    scheduled_at=EXCLUDED.scheduled_at,next_check_at=EXCLUDED.next_check_at
+                    scheduled_at=EXCLUDED.scheduled_at,next_check_at=EXCLUDED.next_check_at,recalculate_from=NULL
                 """.trimIndent(),
             ).param("owner", owner)
             .param("dday", dday)

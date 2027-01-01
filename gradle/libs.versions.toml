@@ -19,6 +19,8 @@ spring-boot-starter-jdbc = { module = "org.springframework.boot:spring-boot-star
 spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
 spring-boot-starter-security = { module = "org.springframework.boot:spring-boot-starter-security" }
 google-auth = { module = "com.google.auth:google-auth-library-oauth2-http", version.ref = "google-auth" }
+spring-context-support = { module = "org.springframework:spring-context-support" }
+angus-mail = { module = "org.eclipse.angus:jakarta.mail" }
 tink = { module = "com.google.crypto.tink:tink", version.ref = "tink" }
 nimbus-jose-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus" }
 springdoc-openapi-starter-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }

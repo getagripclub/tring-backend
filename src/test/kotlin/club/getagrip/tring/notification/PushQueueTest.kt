@@ -10,6 +10,25 @@ import java.util.UUID
 
 class PushQueueTest {
     @Test
+    fun `missing or invalid FCM configuration leaves transport unavailable`() {
+        val missing =
+            FcmPushTransport(
+                org.springframework.mock.env
+                    .MockEnvironment(),
+            )
+        assertThat(missing.available).isFalse()
+        assertThat(missing.prepare()).isFalse()
+        val invalid =
+            FcmPushTransport(
+                org.springframework.mock.env
+                    .MockEnvironment()
+                    .withProperty("TRING_FCM_PROJECT_ID", "test-project")
+                    .withProperty("GOOGLE_APPLICATION_CREDENTIALS", "nonexistent-credentials.json"),
+            )
+        assertThat(invalid.available).isFalse()
+    }
+
+    @Test
     fun `date only defaults to midnight and custom time never sends early`() {
         val date = LocalDate.of(2027, 1, 2)
         val midnight = date.atStartOfDay(pushZone).toInstant()
