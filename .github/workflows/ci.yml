@@ -83,6 +83,7 @@ jobs:
           bash -n scripts/deploy-oci-bluegreen.sh
           bash -n scripts/bootstrap-oci-bluegreen.sh
           python3 scripts/deploy-oci-bluegreen.test.py
+          python3 scripts/tring-router-prefix.test.py
           bash -n scripts/tring-reviewed-rls-migration.sh
           python3 scripts/validate-reviewed-rls-plan.test.py
           python3 scripts/tring-reviewed-rls-migration.test.py
