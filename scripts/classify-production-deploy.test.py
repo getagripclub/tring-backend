@@ -118,6 +118,16 @@ exec "$REAL_GIT" "$@"
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),"migration-automatic")
 
+    def test_safe_runtime_only_is_automatic_without_sql(self):
+        path = "src/main/resources/application.properties"
+        before = self.commit({path: "spring.datasource.url=jdbc:postgresql://localhost/fixture\n"})
+        target = self.commit({path: "spring.datasource.url=jdbc:postgresql://localhost/fixture\n"
+                                    "management.endpoint.health.show-details=never\n"})
+        self.assertEqual(self.run_classifier(before,target).stdout.strip(),"automatic")
+        unsafe = self.commit({path: "spring.datasource.url=jdbc:postgresql://other/fixture\n"
+                                    "management.endpoint.health.show-details=never\n"})
+        self.assertEqual(self.run_classifier(target,unsafe).stdout.strip(),"operator-required")
+
     def test_protected_only_and_mixed(self):
         for files in ({"src/main/resources/db/migration/V13__fixture.sql":"SELECT 1"},
                       {"compose.yml":"changed","src/main/kotlin/Foo.kt":"ordinary"},
