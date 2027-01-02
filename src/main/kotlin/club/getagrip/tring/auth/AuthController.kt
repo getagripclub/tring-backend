@@ -101,7 +101,7 @@ class UserController(
     @Operation(
         summary = "Permanently delete the signed-in user's account",
         description =
-            "Reauthenticate with the same social account. Provide a fresh Apple authorization code when available. " +
+            "Reauthenticate with the same social account. Provide a fresh Apple or Google authorization code when available. " +
                 "No recovery period; all account-owned data and sessions are removed. A subsequent signup creates a new account.",
     )
     @SecurityRequirement(name = BEARER_SCHEME)

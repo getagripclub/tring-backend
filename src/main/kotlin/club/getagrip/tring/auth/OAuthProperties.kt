@@ -5,6 +5,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 @ConfigurationProperties(prefix = "tring.auth.oauth")
 class OAuthProperties {
     var googleClientIds: String = ""
+    var googleRevocationClientId: String = ""
+    var googleRevocationClientSecret: String = ""
+    var googleRevocationRedirectUri: String = ""
     var appleClientIds: String = ""
     var appleRevocationClientId: String = ""
     var appleRevocationClientSecret: String = ""

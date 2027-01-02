@@ -57,10 +57,29 @@ class OAuthConfig {
     }
 
     @Bean
+    fun googleAccountRevocation(
+        clock: StorageClock,
+        properties: OAuthProperties,
+        environment: Environment,
+        moduleStatus: ModuleStatusRegistry,
+    ): GoogleAccountRevocation {
+        val http = oauthRestClient()
+        val utc = clock.asClock()
+        return GoogleAccountRevocation(
+            http,
+            properties,
+            IdTokenVerifier(HttpJwksKeySource(http, utc), utc),
+            GoogleRevocationCredentials.resolve(environment, properties),
+            moduleStatus,
+        )
+    }
+
+    @Bean
     fun providerAccountRevocation(
         apple: AppleAccountRevocation,
         kakao: KakaoAccountRevocation,
-    ): ProviderAccountRevocation = ProviderAccountRevocation(apple, kakao)
+        google: GoogleAccountRevocation,
+    ): ProviderAccountRevocation = ProviderAccountRevocation(apple, kakao, google)
 
     @Bean
     fun kakaoAccountRevocation(moduleStatus: ModuleStatusRegistry): KakaoAccountRevocation =

@@ -59,6 +59,9 @@ class AuthEndpointTest(
     @MockitoBean
     lateinit var appleRevocation: AppleAccountRevocation
 
+    @MockitoSpyBean
+    lateinit var googleRevocation: GoogleAccountRevocation
+
     @MockitoBean
     lateinit var kakaoRevocation: KakaoAccountRevocation
 
@@ -275,6 +278,76 @@ class AuthEndpointTest(
         assertThat(recreated.userId).isNotEqualTo(first.userId)
         assertThat(http.get("/ddays", recreated.access).body).doesNotContain("private")
         assertThat(count("dday")).isEqualTo(1)
+    }
+
+    @Test
+    fun `Google code preflight rejects wrong account and postcommit revokes without holding a transaction`() {
+        val subject = UUID.randomUUID().toString()
+        val session = session(subject = subject)
+        val body = """{"provider":"google","token":"$subject","googleAuthorizationCode":"fresh-code"}"""
+        org.mockito.Mockito
+            .doThrow(InvalidOAuthTokenException())
+            .`when`(googleRevocation)
+            .prepare(subject, "fresh-code")
+        assertThat(http.deleteJson("/user", body, session.access).status).isEqualTo(401)
+        assertThat(http.get("/user", session.access).status).isEqualTo(200)
+        assertThat(http.post("/ddays", """{"name":"Trip","date":"2027-01-01"}""", session.access).status).isEqualTo(201)
+        org.mockito.Mockito
+            .doAnswer {
+                assertThat(
+                    org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isActualTransactionActive(),
+                ).isFalse()
+                assertThat(count("app_user")).isEqualTo(1)
+                PreparedOAuthRevocation {
+                    assertThat(
+                        org.springframework.transaction.support.TransactionSynchronizationManager
+                            .isActualTransactionActive(),
+                    ).isFalse()
+                    for (table in listOf("app_user", "dday", "social_account", "login_session", "refresh_token")) {
+                        assertThat(count(table)).isZero()
+                    }
+                    OAuthRevocationStatus.REVOKED
+                }
+            }.`when`(googleRevocation)
+            .prepare(subject, "fresh-code")
+        val result = http.deleteJson("/user", body, session.access)
+        assertThat(result.status).isEqualTo(204)
+        assertThat(result.oauthRevocationStatus).isEqualTo("revoked")
+        assertThat(http.get("/user", session.access).status).isEqualTo(401)
+        verifyNoInteractions(appleRevocation, kakaoRevocation)
+    }
+
+    @Test
+    fun `Google local delete failure never revokes and provider refusal does not retain account`() {
+        val subject = UUID.randomUUID().toString()
+        val session = session(subject = subject)
+        val body = """{"provider":"google","token":"$subject","googleAuthorizationCode":"fresh-code"}"""
+        val prepared = org.mockito.Mockito.mock(PreparedOAuthRevocation::class.java)
+        org.mockito.Mockito
+            .doReturn(prepared)
+            .`when`(googleRevocation)
+            .prepare(subject, "fresh-code")
+        org.mockito.Mockito
+            .doReturn(0)
+            .`when`(users)
+            .delete(UUID.fromString(session.userId))
+        assertThat(http.deleteJson("/user", body, session.access).status).isEqualTo(500)
+        verifyNoInteractions(prepared)
+        assertThat(http.get("/user", session.access).status).isEqualTo(200)
+        org.mockito.Mockito
+            .doCallRealMethod()
+            .`when`(users)
+            .delete(UUID.fromString(session.userId))
+        org.mockito.Mockito
+            .doReturn(manualRevocation())
+            .`when`(googleRevocation)
+            .prepare(subject, "fresh-code")
+        val result = http.deleteJson("/user", body, session.access)
+        assertThat(result.status).isEqualTo(204)
+        assertThat(result.oauthRevocationStatus).isEqualTo("manual_action_required")
+        assertThat(count("app_user")).isZero()
+        verifyNoInteractions(appleRevocation, kakaoRevocation)
     }
 
     @Test

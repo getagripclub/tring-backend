@@ -59,7 +59,17 @@ internal class OAuthModuleStatus(
                 }
             }
         }
-        registry.configure(ModuleId.GOOGLE_REVOCATION, ConfigurationState.DISABLED, ConfigurationReason.CLIENT_MANAGED)
+        val google = GoogleRevocationCredentials.resolve(environment, properties)
+        val googleState = google.configuration(properties.clientIds(OAuthProvider.GOOGLE))
+        registry.configure(
+            ModuleId.GOOGLE_REVOCATION,
+            googleState,
+            when (googleState) {
+                ConfigurationState.MISSING -> ConfigurationReason.MISSING_SETTING
+                ConfigurationState.INVALID -> ConfigurationReason.INVALID_SETTING
+                else -> ConfigurationReason.VALIDATED
+            },
+        )
         registry.configure(ModuleId.NAVER_REVOCATION, ConfigurationState.DISABLED, ConfigurationReason.UNSUPPORTED)
         val kakaoLogin = registry.snapshot().modules.first { it.module == ModuleId.KAKAO_LOGIN }
         registry.configure(ModuleId.KAKAO_REVOCATION, kakaoLogin.configuration, kakaoLogin.configurationReason)

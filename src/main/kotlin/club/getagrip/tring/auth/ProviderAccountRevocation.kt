@@ -32,6 +32,7 @@ internal fun manualRevocation() = PreparedOAuthRevocation { OAuthRevocationStatu
 class ProviderAccountRevocation(
     private val apple: AppleAccountRevocation,
     private val kakao: KakaoAccountRevocation,
+    private val google: GoogleAccountRevocation,
 ) {
     fun prepare(
         account: StoredSocialAccount,
@@ -39,13 +40,9 @@ class ProviderAccountRevocation(
     ): PreparedOAuthRevocation =
         when (OAuthProvider.fromPath(account.provider) ?: throw InvalidOAuthTokenException()) {
             OAuthProvider.APPLE -> apple.prepare(account.providerUserId, request.appleAuthorizationCode)
-
             OAuthProvider.KAKAO -> kakao.prepare(account.providerUserId, request.token.trim())
-
             OAuthProvider.NAVER -> PreparedOAuthRevocation { OAuthRevocationStatus.NOT_ATTEMPTED }
-
-            // An ID token authenticates the user but is not an OAuth grant that the backend can revoke.
-            OAuthProvider.GOOGLE -> PreparedOAuthRevocation { OAuthRevocationStatus.CLIENT_ACTION_REQUIRED }
+            OAuthProvider.GOOGLE -> google.prepare(account.providerUserId, request.googleAuthorizationCode)
         }
 }
 

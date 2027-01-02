@@ -22,6 +22,7 @@ class IdTokenVerifier(
         idToken: String,
         clientIds: Set<String>,
         nonce: String?,
+        requireExactAudience: Boolean = false,
     ): OAuthIdentity {
         if (!provider.usesIdToken || clientIds.isEmpty()) {
             throw OAuthTokenRejectedException()
@@ -62,7 +63,7 @@ class IdTokenVerifier(
             throw OAuthTokenRejectedException()
         }
         val audience = claims.audience ?: emptyList()
-        if (audience.none { it in clientIds }) {
+        if (audience.none { it in clientIds } || (requireExactAudience && (audience.size != 1 || audience.toSet() != clientIds))) {
             throw OAuthTokenRejectedException()
         }
         val subject = oauthSubject(claims.subject ?: "") ?: throw OAuthTokenRejectedException()
