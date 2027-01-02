@@ -24,7 +24,9 @@ class ModuleStatusRegistryTest {
         registry.configure(ModuleId.DISCORD, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
         registry.startReporting()
         assertThat(state(ModuleId.GOOGLE_LOGIN).runtime).isEqualTo(RuntimeState.UNKNOWN)
-        assertThat(events).containsExactly(ModuleTransition(ModuleId.DISCORD, false, true))
+        assertThat(events).containsExactly(ModuleStartupSummary(registry.snapshot()))
+        registry.startReporting()
+        assertThat(events).hasSize(1)
         registry.observe(ModuleId.EMAIL, RuntimeState.UP, RuntimeReason.SUCCEEDED)
         assertThat(state(ModuleId.EMAIL).runtime).isEqualTo(RuntimeState.UNKNOWN)
         now.advance()
@@ -41,7 +43,7 @@ class ModuleStatusRegistryTest {
         now.advance()
         registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.UP, RuntimeReason.SUCCEEDED)
         assertThat(events).containsExactly(
-            ModuleTransition(ModuleId.DISCORD, false, true),
+            events.first() as ModuleStartupSummary,
             ModuleTransition(ModuleId.GOOGLE_LOGIN, false, false),
             ModuleTransition(ModuleId.GOOGLE_LOGIN, true, false),
         )
@@ -52,11 +54,17 @@ class ModuleStatusRegistryTest {
     fun `a candidate process cannot replace the active instance snapshot`() {
         registry.configure(ModuleId.EMAIL, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
         registry.observe(ModuleId.EMAIL, RuntimeState.UP, RuntimeReason.SUCCEEDED)
-        val candidate = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher {})
+        val candidateEvents = mutableListOf<Any>()
+        val candidate = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher { candidateEvents.add(it) })
         candidate.configure(ModuleId.EMAIL, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
         assertThat(candidate.snapshot().instanceId).isNotEqualTo(registry.snapshot().instanceId)
         assertThat(state(ModuleId.EMAIL).runtime).isEqualTo(RuntimeState.UP)
         assertThat(candidate.snapshot().modules.size).isEqualTo(ModuleId.entries.size)
+        registry.startReporting()
+        candidate.startReporting()
+        candidate.startReporting()
+        assertThat(events).containsExactly(ModuleStartupSummary(registry.snapshot()))
+        assertThat(candidateEvents).containsExactly(ModuleStartupSummary(candidate.snapshot()))
         for (module in ModuleId.entries) {
             assertThat(ErrorAlertKind.valueOf("MODULE_${module.name}_UNAVAILABLE").name.length).isLessThanOrEqualTo(64)
             assertThat(ErrorAlertKind.valueOf("MODULE_${module.name}_RECOVERED").name.length).isLessThanOrEqualTo(64)

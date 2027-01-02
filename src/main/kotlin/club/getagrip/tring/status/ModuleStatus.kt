@@ -77,6 +77,10 @@ data class ModuleStatusView(
     val modules: List<ModuleSnapshot>,
 )
 
+internal data class ModuleStartupSummary(
+    val snapshot: ModuleStatusView,
+)
+
 internal data class ModuleTransition(
     val module: ModuleId,
     val recovered: Boolean,
@@ -159,7 +163,11 @@ class ModuleStatusRegistry(
     fun startReporting() {
         if (reporting) return
         reporting = true
-        states.values.filter { it.unhealthy() }.forEach { emit(it, false) }
+        try {
+            publisher.publishEvent(ModuleStartupSummary(snapshot()))
+        } catch (_: RuntimeException) {
+            log.warn("Module startup summary could not be queued")
+        }
     }
 
     private fun emit(
