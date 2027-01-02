@@ -144,6 +144,19 @@ class DdayRepository(
         userId: UUID,
         from: LocalDate,
         to: LocalDate,
+    ): List<StoredDday> = listOwnedBetween(userId, from, to, notificationsOnly = false)
+
+    internal fun listNotifiableOwnedBetween(
+        userId: UUID,
+        from: LocalDate,
+        to: LocalDate,
+    ): List<StoredDday> = listOwnedBetween(userId, from, to, notificationsOnly = true)
+
+    private fun listOwnedBetween(
+        userId: UUID,
+        from: LocalDate,
+        to: LocalDate,
+        notificationsOnly: Boolean,
     ): List<StoredDday> =
         jdbc
             .sql(
@@ -153,7 +166,7 @@ class DdayRepository(
                        repeat_month, repeat_start, repeat_end
                 FROM dday
                 WHERE user_id = :userId
-                  AND NOT hidden
+                  AND ${if (notificationsOnly) "notification_enabled" else "NOT hidden"}
                   AND ((repeat_frequency IS NULL AND target_date BETWEEN :from AND :to)
                     OR (repeat_frequency IS NOT NULL
                         AND (repeat_start IS NULL OR repeat_start <= :to)

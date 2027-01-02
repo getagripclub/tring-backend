@@ -31,12 +31,15 @@ internal enum class SendOutcome { SENT, RETRY, INVALID, FAILED }
 internal val pushZone: ZoneId = ZoneId.of("Asia/Seoul")
 internal val pushDefaultTime: LocalTime = LocalTime.MIDNIGHT
 
+internal fun NotificationCandidate.scheduledInstant(date: LocalDate): Instant =
+    date.atTime(time ?: pushDefaultTime).atZone(pushZone).toInstant()
+
 internal fun NotificationCandidate.dueUntil(
     date: LocalDate,
     now: Instant,
 ): Instant? {
     if (!(recurrence?.occursOn(this.date, date) ?: (this.date == date))) return null
-    val due = date.atTime(time ?: pushDefaultTime).atZone(pushZone).toInstant()
+    val due = scheduledInstant(date)
     val expiry = minOf(due.plusSeconds(900), date.plusDays(1).atStartOfDay(pushZone).toInstant())
     return expiry.takeIf { now >= due && now < it }
 }

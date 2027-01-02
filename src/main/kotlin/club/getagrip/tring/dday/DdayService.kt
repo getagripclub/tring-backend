@@ -3,7 +3,11 @@ package club.getagrip.tring.dday
 import club.getagrip.tring.auth.AuthenticationRequiredException
 import club.getagrip.tring.crypto.DdayCryptoException
 import club.getagrip.tring.crypto.DdayNameCrypto
+import club.getagrip.tring.notification.NotificationOccurrence
+import club.getagrip.tring.notification.NotificationSnapshot
 import club.getagrip.tring.notification.PushQueueRepository
+import club.getagrip.tring.notification.pushZone
+import club.getagrip.tring.notification.scheduledInstant
 import club.getagrip.tring.time.StorageClock
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
@@ -13,6 +17,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -133,6 +138,41 @@ class DdayService(
     }
 
     @Transactional(readOnly = true)
+    fun upcomingNotifications(days: Int): NotificationSnapshot {
+        val owner = authenticatedScope.bind()
+        val from = currentTime()
+        val until = from.plus(Duration.ofDays(days.toLong()))
+        val firstDate = from.atZone(pushZone).toLocalDate()
+        val lastDate = until.atZone(pushZone).toLocalDate()
+        val occurrences =
+            ddays
+                .listNotifiableOwnedBetween(owner, firstDate, lastDate)
+                .flatMap { dday ->
+                    val candidate = NotificationCandidate(dday.id, dday.date, dday.recurrence, dday.targetTime)
+                    val dates =
+                        if (dday.recurrence == null) {
+                            sequenceOf(dday.date)
+                        } else {
+                            generateSequence(firstDate) { it.plusDays(1) }
+                                .takeWhile { it <= lastDate }
+                                .filter { dday.recurrence.occursOn(dday.date, it) }
+                        }
+                    val due =
+                        dates
+                            .map { date -> date to candidate.scheduledInstant(date) }
+                            .filter { (_, scheduledAt) -> scheduledAt >= from && scheduledAt < until }
+                            .toList()
+                    if (due.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val name = decryptName(dday)
+                        due.map { (date, scheduledAt) -> NotificationOccurrence(dday.id, date, scheduledAt, name) }
+                    }
+                }.sortedWith(compareBy({ it.scheduledAt }, { it.ddayId.toString() }))
+        return NotificationSnapshot(from, until, occurrences)
+    }
+
+    @Transactional(readOnly = true)
     fun get(id: UUID): DdayResponse =
         toResponse(ddays.findOwned(id, authenticatedScope.bind()) ?: throw DdayNotFoundException(), LocalDate.now(calendar))
 
@@ -196,15 +236,14 @@ class DdayService(
     private fun toResponse(
         dday: StoredDday,
         today: LocalDate,
-    ): DdayResponse {
-        val name =
-            when (dday.nameFormat) {
-                DdayNameCrypto.LEGACY -> dday.name
-                DdayNameCrypto.ENCRYPTED -> crypto.decrypt(dday.userId, dday.id, dday.name)
-                else -> throw DdayCryptoException()
-            }
-        return dday.toApiResponse(today, name)
-    }
+    ): DdayResponse = dday.toApiResponse(today, decryptName(dday))
+
+    private fun decryptName(dday: StoredDday): String =
+        when (dday.nameFormat) {
+            DdayNameCrypto.LEGACY -> dday.name
+            DdayNameCrypto.ENCRYPTED -> crypto.decrypt(dday.userId, dday.id, dday.name)
+            else -> throw DdayCryptoException()
+        }
 
     private fun currentTime(): Instant = clock.instant()
 
