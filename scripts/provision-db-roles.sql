@@ -48,6 +48,7 @@ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
 WHERE n.nspname='public'
 AND p.oid IN (to_regprocedure('public.register_device_push(uuid,text,character varying)'),
               to_regprocedure('public.push_due_jobs()'), to_regprocedure('public.cleanup_push_deliveries()'),
-              to_regprocedure('public.invalidate_device_push_session()'))
+              to_regprocedure('public.invalidate_device_push_session()'),
+              to_regprocedure('public.push_next_job_time()'), to_regprocedure('public.wake_push_scheduler()'))
 AND p.proowner <> 'tring_migration'::regrole \gexec
 COMMIT;

@@ -88,6 +88,8 @@ BEGIN
        NOT has_column_privilege(current_user,'public.dday_push_job','recalculate_from','UPDATE') OR
        NOT has_function_privilege(current_user,'public.register_device_push(uuid,text,character varying)','EXECUTE') OR
        NOT has_function_privilege(current_user,'public.push_due_jobs()','EXECUTE') OR
+       NOT has_function_privilege(current_user,'public.push_next_job_time()','EXECUTE') OR
+       has_function_privilege(current_user,'public.wake_push_scheduler()','EXECUTE') OR
        has_function_privilege(current_user,'public.invalidate_device_push_session()','EXECUTE') THEN
         RAISE EXCEPTION 'Unexpected push RLS or grants';
     END IF;

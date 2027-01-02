@@ -7,14 +7,11 @@ import club.getagrip.tring.status.ModuleStatusRegistry
 import club.getagrip.tring.status.RuntimeReason
 import club.getagrip.tring.status.RuntimeState
 import com.google.auth.oauth2.ServiceAccountCredentials
+import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
-import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 import org.springframework.stereotype.Component
 import tools.jackson.databind.json.JsonMapper
 import java.net.URI
@@ -25,6 +22,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal interface PushTransport {
     val available: Boolean get() = true
@@ -32,10 +32,10 @@ internal interface PushTransport {
     // Credential refresh may block. Do it before revalidating the claim and its deadline.
     fun prepare(): Boolean = true
 
-    fun send(
+    fun sendAsync(
         claim: PushClaim,
         now: Instant,
-    ): SendOutcome
+    ): CompletableFuture<SendOutcome>
 }
 
 @Component
@@ -95,25 +95,29 @@ internal class FcmPushTransport(
             false
         }
 
+    private val httpExecutor =
+        Executors.newFixedThreadPool(4) { task -> Thread(task, "tring-push-http").apply { isDaemon = true } }
+
     private val http =
         HttpClient
             .newBuilder()
+            .executor(httpExecutor)
             .connectTimeout(Duration.ofSeconds(3))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
     private val mapper = JsonMapper.builder().build()
     private val uri = project?.let { URI.create("https://fcm.googleapis.com/v1/projects/$it/messages:send") }
 
-    override fun send(
+    override fun sendAsync(
         claim: PushClaim,
         now: Instant,
-    ): SendOutcome {
-        val endpoint = uri ?: return SendOutcome.FAILED
+    ): CompletableFuture<SendOutcome> {
+        val endpoint = uri ?: return CompletableFuture.completedFuture(SendOutcome.FAILED)
         // Android/Web TTL is relative to provider acceptance; reserve the request timeout.
         val remaining = Duration.between(now, claim.expiresAt).seconds - 5
-        if (remaining <= 0) return SendOutcome.FAILED
+        if (remaining <= 0) return CompletableFuture.completedFuture(SendOutcome.FAILED)
         return try {
-            val token = credentials?.accessToken?.tokenValue ?: return SendOutcome.FAILED
+            val token = credentials?.accessToken?.tokenValue ?: return CompletableFuture.completedFuture(SendOutcome.FAILED)
             val message =
                 mapOf(
                     (if (claim.kind == PushTargetKind.FID) "fid" else "token") to claim.target,
@@ -130,93 +134,66 @@ internal class FcmPushTransport(
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(mapOf("message" to message))))
                     .build()
-            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-            when (response.statusCode()) {
-                in 200..299 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.UP, RuntimeReason.SUCCEEDED)
-                401, 403 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.AUTHORIZATION_FAILED)
-                429, in 500..599 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
-            }
-            when {
-                response.statusCode() in 200..299 -> SendOutcome.SENT
-
-                response.statusCode() == 404 &&
-                    runCatching {
-                        mapper.readTree(response.body()).path("error").path("details").any {
-                            it.path("@type").asString() == "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
-                                it.path("errorCode").asString() == "UNREGISTERED"
-                        }
-                    }.getOrDefault(false)
-                -> SendOutcome.INVALID
-
-                response.statusCode() == 429 &&
-                    response
-                        .headers()
-                        .firstValue(
-                            "Retry-After",
-                        ).orElse("60")
-                        .toLongOrNull()
-                        ?.let { it in 0..60 } == true -> SendOutcome.RETRY
-
-                else -> SendOutcome.FAILED
+            val pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+            // Enforce an end-to-end completion bound even if a response body stalls.
+            pending.copy().orTimeout(5, TimeUnit.SECONDS).handle { response, error ->
+                if (error == null) {
+                    classify(response)
+                } else {
+                    pending.cancel(true)
+                    sendFailed()
+                }
             }
         } catch (_: Exception) {
-            moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
-            log.warn("Push send failed")
-            SendOutcome.FAILED
+            CompletableFuture.completedFuture(sendFailed())
         }
+    }
+
+    private fun classify(response: HttpResponse<String>): SendOutcome {
+        when (response.statusCode()) {
+            in 200..299 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+            401, 403 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.AUTHORIZATION_FAILED)
+            429, in 500..599 -> moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+        }
+        return when {
+            response.statusCode() in 200..299 -> SendOutcome.SENT
+
+            response.statusCode() == 404 &&
+                runCatching {
+                    mapper.readTree(response.body()).path("error").path("details").any {
+                        it.path("@type").asString() == "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
+                            it.path("errorCode").asString() == "UNREGISTERED"
+                    }
+                }.getOrDefault(false)
+            -> SendOutcome.INVALID
+
+            response.statusCode() == 429 &&
+                response
+                    .headers()
+                    .firstValue(
+                        "Retry-After",
+                    ).orElse("60")
+                    .toLongOrNull()
+                    ?.let { it in 0..60 } == true -> SendOutcome.RETRY
+
+            else -> SendOutcome.FAILED
+        }
+    }
+
+    private fun sendFailed(): SendOutcome {
+        moduleStatus?.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+        log.warn("Push send failed")
+        return SendOutcome.FAILED
+    }
+
+    @PreDestroy
+    fun close() {
+        http.shutdownNow()
+        httpExecutor.shutdownNow()
     }
 
     private companion object {
         val log = LoggerFactory.getLogger(FcmPushTransport::class.java)
-    }
-}
-
-@Configuration
-@EnableScheduling
-@ConditionalOnProperty(prefix = "tring.push", name = ["enabled"], havingValue = "true")
-internal class PushSchedulingConfiguration {
-    @Bean
-    fun pushTaskScheduler() =
-        ThreadPoolTaskScheduler().apply {
-            poolSize = 2
-            setThreadNamePrefix("tring-push-")
-        }
-}
-
-@Component
-@ConditionalOnProperty(prefix = "tring.push", name = ["enabled"], havingValue = "true")
-internal class PushScheduler(
-    private val delivery: PushDelivery,
-    private val transport: PushTransport,
-    private val clock: club.getagrip.tring.time.StorageClock,
-) {
-    @Scheduled(fixedDelay = 5_000, scheduler = "pushTaskScheduler")
-    fun tick() {
-        if (!transport.available) return
-        val jobs = delivery.due()
-        if (jobs.isEmpty() || !transport.prepare()) return
-        val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
-        for (job in jobs) {
-            try {
-                for (claim in delivery.claim(job.owner, job.dday)) {
-                    val result =
-                        if (delivery.stillCurrent(claim)) {
-                            val now = clock.instant()
-                            if (now < claim.expiresAt) transport.send(claim, now) else SendOutcome.FAILED
-                        } else {
-                            SendOutcome.FAILED
-                        }
-                    delivery.finish(claim, result)
-                }
-            } catch (ex: Exception) {
-                log.warn("Push job processing failed ({})", ex.javaClass.simpleName)
-            }
-            if (System.nanoTime() >= deadline) return
-        }
-    }
-
-    private companion object {
-        val log = LoggerFactory.getLogger(PushScheduler::class.java)
     }
 }
 

@@ -77,6 +77,13 @@ class PushQueueRepository(
             .query { rs, _ -> DuePushJob(rs.getObject("owner_id", UUID::class.java), rs.getObject("schedule_id", UUID::class.java)) }
             .list()
 
+    internal fun nextCheckAt(): Instant? =
+        jdbc
+            .sql("SELECT next_check_at FROM push_next_job_time()")
+            .query { rs, _ -> rs.utcInstant("next_check_at") }
+            .optional()
+            .orElse(null)
+
     internal fun lock(
         owner: UUID,
         dday: UUID,
