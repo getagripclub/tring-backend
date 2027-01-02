@@ -139,13 +139,13 @@ class AdminAlertHistoryTest(
             val content = payload!!["content"].toString()
             assertThat(content.length).isLessThanOrEqualTo(2000)
             assertThat(content).contains(
-                "EMAIL: DISABLED/INTENTIONALLY_DISABLED",
-                "APPLE_LOGIN: INVALID/INVALID_SETTING",
-                "KAKAO_LOGIN: MISSING/MISSING_SETTING",
-                "GOOGLE_LOGIN: VALID/VALIDATED; UNKNOWN/NOT_OBSERVED",
-                "JWT: VALID/VALIDATED; UP/SUCCEEDED",
-                "FCM: VALID/VALIDATED; DOWN/AUTHORIZATION_FAILED",
-                "NAVER_LOGIN: UNCHECKED/NOT_CHECKED",
+                "🟡 설정 오류 2: APPLE_LOGIN (INVALID/INVALID_SETTING), KAKAO_LOGIN (MISSING/MISSING_SETTING)",
+                "🔴 동작 오류 1: FCM (AUTHORIZATION_FAILED)",
+                "🟢 정상 1: JWT",
+                "🔵 설정 검증됨 1: GOOGLE_LOGIN",
+                "⚪ 비활성 1: EMAIL",
+                "🟣 검증 대기 10:",
+                "NAVER_LOGIN",
             )
             assertThat(payload["allowed_mentions"]).isEqualTo(mapOf("parse" to emptyList<String>()))
             assertThat(messages.poll(200, TimeUnit.MILLISECONDS)).isNull()

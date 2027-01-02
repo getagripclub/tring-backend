@@ -23,8 +23,7 @@ internal class ModuleAlertListener(
                     }
                 }
             }
-        val content = event.lines.joinToString("\n", prefix = "[Tring] Startup module summary\n")
-        alerts.notifyStartup(kinds, content)
+        alerts.notifyStartup(kinds, event.discordContent())
     }
 
     @EventListener

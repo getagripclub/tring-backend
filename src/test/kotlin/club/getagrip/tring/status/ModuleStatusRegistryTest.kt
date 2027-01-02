@@ -14,6 +14,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.UUID
 
 class ModuleStatusRegistryTest {
     private val now = MutableClock()
@@ -105,6 +106,40 @@ class ModuleStatusRegistryTest {
         }
         assertThat(output.all).contains("DISCORD: MISSING/MISSING_SETTING", "EMAIL: DISABLED/INTENTIONALLY_DISABLED")
         assertThat(output.all).doesNotContain("synthetic secret")
+    }
+
+    @Test
+    fun `startup groups classify every configuration and runtime combination conservatively`() {
+        for (configuration in ConfigurationState.entries) {
+            for (runtime in RuntimeState.entries) {
+                val snapshot = ModuleSnapshot(ModuleId.EMAIL, configuration = configuration, runtime = runtime)
+                val expected =
+                    when {
+                        configuration == ConfigurationState.MISSING || configuration == ConfigurationState.INVALID -> "🟡 설정 오류"
+                        runtime == RuntimeState.DOWN -> "🔴 동작 오류"
+                        configuration == ConfigurationState.DISABLED -> "⚪ 비활성"
+                        configuration == ConfigurationState.UNCHECKED -> "🟣 검증 대기"
+                        runtime == RuntimeState.UP -> "🟢 정상"
+                        else -> "🔵 설정 검증됨"
+                    }
+                val content = ModuleStartupSummary(ModuleStatusView(UUID(0, 1), listOf(snapshot))).discordContent()
+                assertThat(content.lines()).hasSize(2)
+                assertThat(content).contains("$expected 1: EMAIL")
+            }
+        }
+    }
+
+    @Test
+    fun `disabled reasons are distinguished without verbose healthy reasons`() {
+        registry.configure(ModuleId.GOOGLE_REVOCATION, ConfigurationState.DISABLED, ConfigurationReason.CLIENT_MANAGED)
+        registry.configure(ModuleId.NAVER_REVOCATION, ConfigurationState.DISABLED, ConfigurationReason.UNSUPPORTED)
+        registry.configure(ModuleId.EMAIL, ConfigurationState.DISABLED, ConfigurationReason.INTENTIONALLY_DISABLED)
+        val content = ModuleStartupSummary(registry.snapshot()).discordContent()
+        assertThat(content).contains(
+            "⚪ 비활성 3: GOOGLE_REVOCATION (CLIENT_MANAGED), NAVER_REVOCATION (UNSUPPORTED), EMAIL",
+            "🟣 검증 대기 13:",
+        )
+        assertThat(content).doesNotContain("INTENTIONALLY_DISABLED", "🟢")
     }
 
     private fun state(module: ModuleId) = registry.snapshot().modules.single { it.module == module }

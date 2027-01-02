@@ -6,11 +6,17 @@ import club.getagrip.tring.crypto.DdayNameCrypto
 import club.getagrip.tring.crypto.DdayTagNameIndex
 import club.getagrip.tring.notification.PushTransport
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.event.EventListener
+import org.springframework.core.Ordered
+import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
+import org.springframework.stereotype.Component
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -73,6 +79,18 @@ internal class ModuleHealthConfiguration {
         crypto: DdayNameCrypto,
         tagIndex: DdayTagNameIndex,
     ): CoreModuleStatus = CoreModuleStatus(registry, properties, environment, transport, tokens, crypto, tagIndex)
+}
+
+@Component
+internal class StartupDatabaseProbe(
+    @Qualifier("dbHealthIndicator") private val indicator: HealthIndicator,
+) {
+    @EventListener(ApplicationReadyEvent::class)
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    fun checkBeforeReporting() {
+        // Reuse the bounded local query before the lowest-priority startup summary.
+        indicator.health()
+    }
 }
 
 internal class CoreModuleStatus(
