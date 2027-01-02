@@ -4,11 +4,21 @@ import club.getagrip.tring.dday.NotificationCandidate
 import club.getagrip.tring.dday.RecurrenceFrequency
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.UUID
 
 class PushQueueTest {
+    @Test
+    fun `scheduler waits for the nearest deadline with bounded reconciliation timeout`() {
+        val now = Instant.parse("2027-01-02T00:00:00Z")
+        assertThat(nextPushWaitMillis(now.plusMillis(80), now)).isEqualTo(80)
+        assertThat(nextPushWaitMillis(now.minusSeconds(1), now)).isEqualTo(1)
+        assertThat(nextPushWaitMillis(now.plusSeconds(100), now)).isEqualTo(PUSH_WAKE_FALLBACK_MS)
+        assertThat(nextPushWaitMillis(null, now)).isEqualTo(PUSH_WAKE_FALLBACK_MS)
+    }
+
     @Test
     fun `missing or invalid FCM configuration leaves transport unavailable`() {
         val missing =

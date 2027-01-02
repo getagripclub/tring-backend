@@ -33,6 +33,7 @@ class ReviewedSqlMigrationTest {
         TestPostgres.prepareRuntimeRole()
         val previous = migrationFixture(17)
         val current = migrationFixture(18)
+        val next = migrationFixture(19)
         for (historical in listOf(false, true)) {
             val schema = TestPostgres.schema()
             try {
@@ -83,6 +84,24 @@ class ReviewedSqlMigrationTest {
                         statement.executeQuery("SELECT count(*) FROM dday_push_job").use { rows ->
                             assertThat(rows.next()).isTrue()
                             assertThat(rows.getLong(1)).isZero()
+                        }
+                    }
+                }
+                val v18History = history(schema)
+                val upgraded = flyway(schema, ReviewedSqlMigration.validateDirectory(next, 18, 19), 19, false)
+                applyReviewedSqlMigrations(upgraded, 18, 19)
+                assertThat(history(schema).take(v18History.size)).isEqualTo(v18History)
+                assertThat(history(schema).last()).startsWith("19|")
+                DriverManager.getConnection(TestPostgres.url, TestPostgres.user, TestPostgres.password).use { connection ->
+                    connection.schema = schema
+                    connection.createStatement().use { statement ->
+                        // Old V18-compatible writes still work and produce a reservation.
+                        statement.executeUpdate("UPDATE dday SET notification_enabled=true, target_date=DATE '2099-12-31'")
+                        statement.executeQuery("SELECT next_check_at FROM push_next_job_time()").use { rows ->
+                            assertThat(rows.next()).isTrue()
+                        }
+                        statement.executeQuery("SELECT count(*) FROM push_due_jobs()").use { rows ->
+                            assertThat(rows.next()).isTrue()
                         }
                     }
                 }

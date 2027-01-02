@@ -54,6 +54,7 @@ enum class ErrorAlertKind(
     MODULE_NAVER_REVOCATION_RECOVERED("NAVER_REVOCATION 모듈이 복구되었습니다."),
     MODULE_EMAIL_UNAVAILABLE("EMAIL 모듈에 설정 또는 동작 문제가 발생했습니다."),
     MODULE_EMAIL_RECOVERED("EMAIL 모듈이 복구되었습니다."),
+    PUSH_DELIVERY_FAILED("일정 푸시 발송이 최종 실패했습니다. 배치 결과 로그를 확인해 주세요."),
     MODULE_FCM_UNAVAILABLE("FCM 모듈에 설정 또는 동작 문제가 발생했습니다."),
     MODULE_FCM_RECOVERED("FCM 모듈이 복구되었습니다."),
     MODULE_HOLIDAY_SYNC_UNAVAILABLE("HOLIDAY_SYNC 모듈에 설정 또는 동작 문제가 발생했습니다."),

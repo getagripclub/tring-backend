@@ -74,6 +74,22 @@ class PushDeliveryRepository(
             .query(Boolean::class.java)
             .single()
 
+    internal fun expirePending(
+        owner: UUID,
+        dday: UUID,
+        date: LocalDate,
+        now: Instant,
+    ): Int =
+        jdbc
+            .sql(
+                "UPDATE dday_push_delivery SET state='FAILED',next_attempt_at=:now " +
+                    "WHERE user_id=:owner AND dday_id=:dday AND occurrence_date=:date AND state IN ('CLAIMED','RETRY')",
+            ).param("owner", owner)
+            .param("dday", dday)
+            .param("date", date)
+            .param("now", instants.bind(now))
+            .update()
+
     internal fun finish(
         claim: PushClaim,
         state: String,
