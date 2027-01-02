@@ -1,11 +1,18 @@
 package club.getagrip.tring.notification
+import club.getagrip.tring.alert.DiscordErrorAlerts
+import club.getagrip.tring.alert.ErrorAlertKind
 import club.getagrip.tring.auth.AuthHttp
 import club.getagrip.tring.auth.oauthLoginJson
 import club.getagrip.tring.time.StorageClock
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.postgresql.PGConnection
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -16,12 +23,15 @@ import tools.jackson.databind.json.JsonMapper
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PushEndpointTest(
     @Autowired private val delivery: PushDelivery,
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val dataSource: DataSource,
 ) {
     @MockitoSpyBean lateinit var clock: StorageClock
 
@@ -46,17 +56,17 @@ class PushEndpointTest(
         var sent = 0
         val provider =
             object : PushTransport {
-                override fun send(
+                override fun sendAsync(
                     claim: PushClaim,
                     now: java.time.Instant,
-                ): SendOutcome {
+                ): CompletableFuture<SendOutcome> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
                     assertThat(claim.kind).isEqualTo(PushTargetKind.FID)
                     sent += 1
-                    return SendOutcome.SENT
+                    return CompletableFuture.completedFuture(SendOutcome.SENT)
                 }
             }
-        val scheduler = PushScheduler(delivery, provider, clock)
+        val scheduler = PushScheduler(delivery, provider, clock, Runnable::run, 32)
         doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
         scheduler.tick()
         assertThat(sent).isEqualTo(1)
@@ -87,16 +97,16 @@ class PushEndpointTest(
                     return true
                 }
 
-                override fun send(
+                override fun sendAsync(
                     claim: PushClaim,
                     now: java.time.Instant,
-                ): SendOutcome {
+                ): CompletableFuture<SendOutcome> {
                     sent = true
-                    return SendOutcome.SENT
+                    return CompletableFuture.completedFuture(SendOutcome.SENT)
                 }
             }
         doReturn(midnight.plusSeconds(899)).`when`(clock).instant()
-        PushScheduler(delivery, provider, clock).tick()
+        PushScheduler(delivery, provider, clock, Runnable::run, 32).tick()
         assertThat(prepared).isTrue()
         assertThat(sent).isFalse()
         assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery").query(Long::class.java).single()).isZero()
@@ -117,15 +127,258 @@ class PushEndpointTest(
             object : PushTransport {
                 override fun prepare(): Boolean = false
 
-                override fun send(
+                override fun sendAsync(
                     claim: PushClaim,
                     now: java.time.Instant,
-                ): SendOutcome = error("Send must not occur when authorization fails")
+                ): CompletableFuture<SendOutcome> = error("Send must not occur when authorization fails")
             }
         doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
-        PushScheduler(delivery, provider, clock).tick()
+        PushScheduler(delivery, provider, clock, Runnable::run, 32).tick()
         assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery").query(Long::class.java).single()).isZero()
         assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isEqualTo(1)
+    }
+
+    @Test
+    fun `slow sends and queued callbacks cannot hold up the next eligible batch except at capacity`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status)
+            .isEqualTo(204)
+        repeat(2) {
+            assertThat(http.post("/ddays", """{"name":"initial","date":"$today","notificationEnabled":true}""", access).status)
+                .isEqualTo(201)
+        }
+        assertThat(
+            http.post("/ddays", """{"name":"later","date":"$today","targetTime":"00:01","notificationEnabled":true}""", access).status,
+        ).isEqualTo(201)
+        val callbacks = LinkedBlockingQueue<Runnable>()
+        val futures = mutableListOf<CompletableFuture<SendOutcome>>()
+        val provider =
+            object : PushTransport {
+                override fun sendAsync(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): CompletableFuture<SendOutcome> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
+                    return CompletableFuture<SendOutcome>().also { futures += it }
+                }
+            }
+        val alerts = mock(DiscordErrorAlerts::class.java)
+        val scheduler = PushScheduler(delivery, provider, clock, { task -> callbacks.add(task) }, 2, alerts = alerts)
+        doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
+        assertThat(scheduler.tick()).isEqualTo(DispatchTick.CAPACITY)
+        assertThat(futures).hasSize(2)
+        doReturn(midnight.plusSeconds(61)).`when`(clock).instant()
+        assertThat(scheduler.tick()).isEqualTo(DispatchTick.CAPACITY)
+        futures[0].complete(SendOutcome.SENT)
+        assertThat(scheduler.pendingCount()).isEqualTo(2)
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery WHERE state='CLAIMED'").query(Long::class.java).single())
+            .isEqualTo(2)
+        callbacks.remove().run()
+        assertThat(scheduler.pendingCount()).isEqualTo(1)
+        scheduler.tick()
+        assertThat(futures).hasSize(3)
+        assertThat(futures[1].isDone).isFalse()
+        futures[1].complete(SendOutcome.FAILED)
+        callbacks.remove().run()
+        verify(alerts).notify(ErrorAlertKind.PUSH_DELIVERY_FAILED)
+        futures[2].complete(SendOutcome.SENT)
+        callbacks.remove().run()
+        assertThat(scheduler.pendingCount()).isZero()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery WHERE state='SENT'").query(Long::class.java).single())
+            .isEqualTo(2)
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery WHERE state='FAILED'").query(Long::class.java).single())
+            .isEqualTo(1)
+    }
+
+    @Test
+    fun `explicit retry persists until eligible and alerts only on terminal failure`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status)
+            .isEqualTo(204)
+        assertThat(http.post("/ddays", """{"name":"retry","date":"$today","notificationEnabled":true}""", access).status)
+            .isEqualTo(201)
+        val alerts = mock(DiscordErrorAlerts::class.java)
+        val attempts = mutableListOf<Int>()
+        val provider =
+            object : PushTransport {
+                override fun sendAsync(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): CompletableFuture<SendOutcome> {
+                    attempts += claim.attempts
+                    return CompletableFuture.completedFuture(SendOutcome.RETRY)
+                }
+            }
+        val scheduler = PushScheduler(delivery, provider, clock, Runnable::run, 2, alerts = alerts)
+        doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
+        scheduler.tick()
+        assertThat(attempts).containsExactly(1)
+        verify(alerts, never()).notify(ErrorAlertKind.PUSH_DELIVERY_FAILED)
+        doReturn(midnight.plusSeconds(2)).`when`(clock).instant()
+        scheduler.tick()
+        assertThat(attempts).containsExactly(1)
+        doReturn(midnight.plusSeconds(65)).`when`(clock).instant()
+        scheduler.tick()
+        assertThat(attempts).containsExactly(1, 2)
+        verify(alerts, never()).notify(ErrorAlertKind.PUSH_DELIVERY_FAILED)
+        doReturn(midnight.plusSeconds(190)).`when`(clock).instant()
+        scheduler.tick()
+        assertThat(attempts).containsExactly(1, 2, 3)
+        verify(alerts).notify(ErrorAlertKind.PUSH_DELIVERY_FAILED)
+        assertThat(jdbc.sql("SELECT state FROM dday_push_delivery").query(String::class.java).single()).isEqualTo("FAILED")
+    }
+
+    @Test
+    fun `committed earlier reservations wake listener and rolled back changes do not`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(delivery.nextCheckAt()).isNull()
+        dataSource.connection.use { listener ->
+            listener.createStatement().use { it.execute("LISTEN $PUSH_WAKE_CHANNEL") }
+            try {
+                val pg = listener.unwrap(PGConnection::class.java)
+                assertThat(
+                    http.post("/ddays", """{"name":"later","date":"${today.plusDays(2)}","notificationEnabled":true}""", access).status,
+                ).isEqualTo(201)
+                assertThat(pg.getNotifications(2000).orEmpty()).isNotEmpty()
+                assertThat(delivery.nextCheckAt()).isEqualTo(today.plusDays(2).atStartOfDay(pushZone).toInstant())
+                val wait = CompletableFuture.supplyAsync { pg.getNotifications(3000) }
+                assertThat(
+                    http.post("/ddays", """{"name":"earlier","date":"${today.plusDays(1)}","notificationEnabled":true}""", access).status,
+                ).isEqualTo(201)
+                assertThat(wait.get(4, TimeUnit.SECONDS).orEmpty()).isNotEmpty()
+                assertThat(delivery.nextCheckAt()).isEqualTo(today.plusDays(1).atStartOfDay(pushZone).toInstant())
+                dataSource.connection.use { writer ->
+                    writer.autoCommit = false
+                    writer.createStatement().use { it.executeUpdate("UPDATE dday_push_job SET next_check_at=next_check_at") }
+                    writer.rollback()
+                }
+                assertThat(pg.getNotifications(150).orEmpty()).isEmpty()
+            } finally {
+                listener.createStatement().use { it.execute("UNLISTEN $PUSH_WAKE_CHANNEL") }
+            }
+        }
+    }
+
+    @Test
+    fun `dedicated lifecycle loop dispatches a due job and gracefully persists its result`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status)
+            .isEqualTo(204)
+        assertThat(http.post("/ddays", """{"name":"lifecycle","date":"$today","notificationEnabled":true}""", access).status)
+            .isEqualTo(201)
+        doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
+        val called = CountDownLatch(1)
+        val response = CompletableFuture<SendOutcome>()
+        val provider =
+            object : PushTransport {
+                override fun sendAsync(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): CompletableFuture<SendOutcome> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
+                    called.countDown()
+                    return response
+                }
+            }
+        val alerts = mock(DiscordErrorAlerts::class.java)
+        val metrics = SimpleMeterRegistry()
+        try {
+            val loop = PushScheduleLoop(delivery, provider, clock, dataSource, metrics, alerts)
+            try {
+                loop.start()
+                assertThat(called.await(5, TimeUnit.SECONDS)).isTrue()
+                response.complete(SendOutcome.SENT)
+            } finally {
+                loop.stop()
+            }
+            assertThat(loop.isRunning()).isFalse()
+            assertThat(jdbc.sql("SELECT state FROM dday_push_delivery").query(String::class.java).single()).isEqualTo("SENT")
+            assertThat(metrics.get("tring.push.accepted.lag").timer().count()).isEqualTo(1)
+        } finally {
+            metrics.close()
+        }
+    }
+
+    @Test
+    fun `abandoned claim is not blindly resent by another scheduler and becomes terminal at expiry`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        val owner = owner(access)
+        assertThat(http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status)
+            .isEqualTo(204)
+        val created = http.post("/ddays", """{"name":"restart","date":"$today","notificationEnabled":true}""", access)
+        assertThat(created.status).isEqualTo(201)
+        val id = UUID.fromString(mapper.readTree(created.body).path("id").asString())
+        doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
+        assertThat(delivery.claim(owner, id)).hasSize(1)
+        // Simulate a process dying after a durable claim and before reporting a result.
+        val provider =
+            object : PushTransport {
+                override fun sendAsync(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): CompletableFuture<SendOutcome> = error("Ambiguous claimed delivery must not be automatically repeated")
+            }
+        val replacement = PushScheduler(delivery, provider, clock, Runnable::run, 2)
+        doReturn(midnight.plusSeconds(40)).`when`(clock).instant()
+        replacement.tick()
+        assertThat(jdbc.sql("SELECT state FROM dday_push_delivery").query(String::class.java).single()).isEqualTo("CLAIMED")
+        doReturn(midnight.plusSeconds(901)).`when`(clock).instant()
+        replacement.tick()
+        assertThat(jdbc.sql("SELECT state FROM dday_push_delivery").query(String::class.java).single()).isEqualTo("FAILED")
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isZero()
+    }
+
+    @Test
+    fun `a hundred simultaneous reservations drain in bounded nonduplicating batches`() {
+        val today = java.time.LocalDate.now(pushZone)
+        val midnight = today.atStartOfDay(pushZone).toInstant()
+        doReturn(midnight.minusSeconds(5)).`when`(clock).instant()
+        val (access, _) = login(UUID.randomUUID(), UUID.randomUUID())
+        assertThat(http.put("/devices/push-subscription", """{"kind":"FID","target":"synthetic-${UUID.randomUUID()}"}""", access).status)
+            .isEqualTo(204)
+        repeat(100) {
+            assertThat(http.post("/ddays", """{"name":"load-test","date":"$today","notificationEnabled":true}""", access).status)
+                .isEqualTo(201)
+        }
+        doReturn(midnight.plusSeconds(1)).`when`(clock).instant()
+        val sent = mutableSetOf<UUID>()
+        val requests = mutableListOf<CompletableFuture<SendOutcome>>()
+        val provider =
+            object : PushTransport {
+                override fun sendAsync(
+                    claim: PushClaim,
+                    now: java.time.Instant,
+                ): CompletableFuture<SendOutcome> {
+                    assertThat(sent.add(claim.dday)).isTrue()
+                    return CompletableFuture<SendOutcome>().also { requests += it }
+                }
+            }
+        val scheduler = PushScheduler(delivery, provider, clock, Runnable::run, 8)
+        repeat(13) {
+            scheduler.tick()
+            assertThat(scheduler.pendingCount()).isLessThanOrEqualTo(8)
+            requests.forEach { it.complete(SendOutcome.SENT) }
+            requests.clear()
+        }
+        assertThat(sent).hasSize(100)
+        assertThat(scheduler.pendingCount()).isZero()
+        assertThat(jdbc.sql("SELECT count(*) FROM dday_push_delivery WHERE state='SENT'").query(Long::class.java).single())
+            .isEqualTo(100)
     }
 
     @Test

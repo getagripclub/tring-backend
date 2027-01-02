@@ -113,6 +113,10 @@ class DdayRlsContextTest(
         val id = mapper.readTree(created.body).path("id").asString()
         assertThat(jdbc.sql("SELECT count(*) FROM device_push_subscription").query(Long::class.java).single()).isZero()
         assertThat(jdbc.sql("SELECT count(*) FROM dday_push_job").query(Long::class.java).single()).isZero()
+        // Global scheduler can read only the time through its reviewed function.
+        assertThat(
+            pushDelivery.nextCheckAt(),
+        ).isEqualTo(LocalDate.of(2099, 12, 31).atStartOfDay(java.time.ZoneId.of("Asia/Seoul")).toInstant())
         tx.executeWithoutResult {
             jdbc
                 .sql("SELECT set_config('app.user_id',:owner,true)")
@@ -786,6 +790,8 @@ private class RlsFixture : AutoCloseable {
                 "cleanup_push_deliveries()",
                 "invalidate_device_push_session()",
                 "mark_push_job_dirty()",
+                "push_next_job_time()",
+                "wake_push_scheduler()",
             )) {
                 statement.execute("ALTER FUNCTION $schema.$signature OWNER TO $migrationRole")
             }

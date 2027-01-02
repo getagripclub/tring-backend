@@ -171,6 +171,33 @@
       "required_env": [],
       "reason": "Add schedule notification preferences, owner-scoped durable queue and latest-device-session routing. Include the exact cumulative optional SMTP and FCM configuration changes from #94 and #92, both disabled by default.",
       "compatibility_evidence": "V18 only adds columns with legacy-safe defaults, tables, functions, policies and triggers; existing V17 writers omit new columns and date or recurrence edits mark the push reservation for regeneration. The trigger handles prior-slot changes under the same transaction; prior code can still read and write D-Day data. #92 head a35e8acb401e331a672eca3f1db5c4edbdd77f45 passed 268 of 269 PostgreSQL 17/JDK 25 tests (one existing skip), the restricted-role ownership and legacy SQL update regressions, V17-to-V18 migration history, packaged SQL-only migration rehearsal and Compose/pg_cron CI 53117058880. Credential setup and real-device testing remain in #98; no FCM or SMTP key is required to start the candidate. Both application slots remain compatible with the schema."
+    },
+    {
+      "version": 19,
+      "sql": {
+        "path": "src/main/resources/db/migration/V19__push_scheduler_wakeup.sql",
+        "sha256": "9bd040d6690619ca7eea2f853153d25e7c9264ef430e509a79e0c838313b9428"
+      },
+      "minimum_compatible": {
+        "revision": "fed22c2e00d5aa157ddc38c91f1daf75d5f5b1bf",
+        "schema_version": 18
+      },
+      "companions": [
+        {
+          "path": "scripts/provision-db-roles.sql",
+          "before": {
+            "sha256": "c5a973c2662a9fb77388f5a6ca518792462eb3e424cb977aa5875650cca97aab",
+            "mode": "100644"
+          },
+          "after": {
+            "sha256": "4089aa305d1531fedd24edc567d73078d0006135930237a736b4e9796a3b8af3",
+            "mode": "100644"
+          }
+        }
+      ],
+      "required_env": [],
+      "reason": "Add a payload-free transactional wake signal and restricted earliest-time lookup for asynchronous schedule dispatch, retaining the V18 durable queue. The companion registers the two new function signatures for ownership transfer.",
+      "compatibility_evidence": "V19 adds only functions and triggers; V18 queue tables, columns and existing functions remain unchanged. PostgreSQL 17/JDK 25 local Gradle check passed 282 of 283 tests (one existing skip). The SQL-only migration runner rehearses V18 to V19 with history and legacy writes preserved; restricted-role tests exercise grants, ownership and queue repair. Dispatch tests cover committed versus rolled-back wakeups, asynchronous completion, capacity, 100 simultaneous reservations, expiry, restart and graceful shutdown. No actual old application binary or live FCM/Discord delivery was exercised."
     }
   ]
 }
