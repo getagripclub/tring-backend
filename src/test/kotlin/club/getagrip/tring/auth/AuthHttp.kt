@@ -30,6 +30,7 @@ internal data class HttpResult(
     val setCookie: String?,
     val wwwAuthenticate: String?,
     val oauthRevocationStatus: String? = null,
+    val cacheControl: String? = null,
 )
 
 internal class AuthHttp(
@@ -105,6 +106,7 @@ internal class AuthHttp(
                 setCookie = response.headers.getFirst("Set-Cookie"),
                 wwwAuthenticate = response.headers.getFirst("WWW-Authenticate"),
                 oauthRevocationStatus = response.headers.getFirst("X-OAuth-Revocation-Status"),
+                cacheControl = response.headers.getFirst("Cache-Control"),
             )
         }
     }

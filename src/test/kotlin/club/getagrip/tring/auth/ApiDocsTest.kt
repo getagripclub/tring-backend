@@ -58,6 +58,7 @@ class ApiDocsLocalProfileTest {
                 "/user" to setOf("get", "delete"),
                 "/users/me" to setOf("get"),
                 "/devices/push-subscription" to setOf("put", "delete"),
+                "/notifications" to setOf("get"),
                 "/ddays" to setOf("get", "post"),
                 "/ddays/{id}" to setOf("get", "put", "patch", "delete"),
                 "/ddays/{id}/hide" to setOf("patch"),
@@ -79,6 +80,9 @@ class ApiDocsLocalProfileTest {
                 assertThat(item.path(method).isObject).describedAs("$method $path").isTrue()
             }
         }
+        val notifications = paths.path("/notifications").path("get")
+        assertThat(notifications.path("security").toString()).contains("bearer")
+        assertThat(notifications.path("responses").has("200")).isTrue()
         val moduleStatus = paths.path("/admin/system/status").path("get")
         assertThat(moduleStatus.path("security").toString()).contains("bearer")
         assertThat(moduleStatus.path("description").asString()).contains("ADMIN_API_TOKEN")

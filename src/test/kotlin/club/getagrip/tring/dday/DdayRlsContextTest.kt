@@ -224,6 +224,25 @@ class DdayRlsContextTest(
     }
 
     @Test
+    fun `notification snapshot binds owner under restricted runtime role`() {
+        val owner = login()
+        val other = login()
+        val date = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).plusDays(1)
+        val first = http.post("/ddays", """{"name":"owner-event","date":"$date","notificationEnabled":true}""", owner.access)
+        val second = http.post("/ddays", """{"name":"other-event","date":"$date","notificationEnabled":true}""", other.access)
+        assertThat(first.status).isEqualTo(201)
+        assertThat(second.status).isEqualTo(201)
+        val firstId = mapper.readTree(first.body).path("id").asString()
+        val secondId = mapper.readTree(second.body).path("id").asString()
+        val snapshot = http.get("/notifications", owner.access)
+        assertThat(snapshot.status).isEqualTo(200)
+        assertThat(snapshot.body).contains(firstId, "owner-event").doesNotContain(secondId, "other-event")
+        assertThat(http.get("/notifications", other.access).body).contains(secondId).doesNotContain(firstId)
+        assertThat(http.get("/notifications").status).isEqualTo(401)
+        assertThat(setting()).isEmpty()
+    }
+
+    @Test
     fun `recurring schedules obey runtime RLS and do not expose another users occurrences`() {
         val owner = login()
         val other = login()

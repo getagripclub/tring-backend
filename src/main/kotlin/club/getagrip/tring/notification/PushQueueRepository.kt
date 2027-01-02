@@ -43,7 +43,7 @@ internal fun NotificationCandidate.nextOccurrence(
         .takeWhile { end == null || it <= end }
         .filter { it >= from && (rule?.occursOn(date, it) ?: (it == date)) }
         .map { day ->
-            val instant = day.atTime(time ?: pushDefaultTime).atZone(pushZone).toInstant()
+            val instant = scheduledInstant(day)
             PushJob(day, instant, instant)
         }.firstOrNull { it.scheduledAt >= now }
 }
