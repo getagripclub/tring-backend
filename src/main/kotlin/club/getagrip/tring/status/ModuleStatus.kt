@@ -84,6 +84,68 @@ internal data class ModuleStartupSummary(
         snapshot.modules.map {
             "${it.module}: ${it.configuration}/${it.configurationReason}; ${it.runtime}/${it.runtimeReason}"
         }
+
+    fun discordContent(): String =
+        snapshot.modules
+            .groupBy { StartupModuleGroup.of(it) }
+            .let { grouped ->
+                StartupModuleGroup.entries.mapNotNull { group ->
+                    grouped[group]?.let { modules ->
+                        "${group.label} ${modules.size}: ${modules.joinToString(", ") { group.describe(it) }}"
+                    }
+                }
+            }.joinToString("\n", prefix = "[Tring] 모듈 기동 상태\n")
+}
+
+private enum class StartupModuleGroup(
+    val label: String,
+) {
+    CONFIG_ERROR("🟡 설정 오류"),
+    RUNTIME_ERROR("🔴 동작 오류"),
+    HEALTHY("🟢 정상"),
+    CONFIG_VALIDATED("🔵 설정 검증됨"),
+    DISABLED("⚪ 비활성"),
+    UNCHECKED("🟣 검증 대기"),
+    ;
+
+    fun describe(module: ModuleSnapshot): String =
+        when (this) {
+            CONFIG_ERROR -> {
+                "${module.module} (${module.configuration}/${module.configurationReason})"
+            }
+
+            RUNTIME_ERROR -> {
+                "${module.module} (${module.runtimeReason})"
+            }
+
+            DISABLED -> {
+                when (module.configurationReason) {
+                    ConfigurationReason.CLIENT_MANAGED, ConfigurationReason.UNSUPPORTED -> {
+                        "${module.module} (${module.configurationReason})"
+                    }
+
+                    else -> {
+                        module.module.name
+                    }
+                }
+            }
+
+            else -> {
+                module.module.name
+            }
+        }
+
+    companion object {
+        fun of(module: ModuleSnapshot): StartupModuleGroup =
+            when {
+                module.configuration in setOf(ConfigurationState.MISSING, ConfigurationState.INVALID) -> CONFIG_ERROR
+                module.runtime == RuntimeState.DOWN -> RUNTIME_ERROR
+                module.configuration == ConfigurationState.DISABLED -> DISABLED
+                module.configuration == ConfigurationState.UNCHECKED -> UNCHECKED
+                module.runtime == RuntimeState.UP -> HEALTHY
+                else -> CONFIG_VALIDATED
+            }
+    }
 }
 
 internal data class ModuleTransition(
