@@ -51,6 +51,8 @@ data class AccountDeletionRequest(
     val nonce: String? = null,
     @field:Size(max = OAUTH_TOKEN_MAX_LENGTH)
     val appleAuthorizationCode: String? = null,
+    @field:Size(max = OAUTH_TOKEN_MAX_LENGTH)
+    val googleAuthorizationCode: String? = null,
 ) {
     override fun toString(): String = "AccountDeletionRequest([redacted])"
 }
