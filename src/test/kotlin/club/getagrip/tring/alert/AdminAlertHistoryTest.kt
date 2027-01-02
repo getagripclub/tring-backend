@@ -160,6 +160,51 @@ class AdminAlertHistoryTest(
         }
     }
 
+    @Test
+    fun `all history rows share one startup delivery outcome`() {
+        val kinds =
+            listOf(
+                ErrorAlertKind.MODULE_STARTUP_SUMMARY,
+                ErrorAlertKind.MODULE_APPLE_LOGIN_UNAVAILABLE,
+                ErrorAlertKind.MAIL_SYSTEM_DISABLED,
+            )
+        val selected = "kind IN ('MODULE_STARTUP_SUMMARY', 'MODULE_APPLE_LOGIN_UNAVAILABLE', 'MAIL_SYSTEM_DISABLED')"
+
+        fun finished(status: String): List<String?> =
+            jdbc
+                .sql("SELECT kind FROM admin_alert WHERE $selected AND delivery_status = :status AND finished_at IS NOT NULL")
+                .param("status", status)
+                .query(String::class.java)
+                .list()
+
+        val messages = LinkedBlockingQueue<Map<String, Any>>()
+        val success = DiscordErrorAlerts({ messages.add(it) }, history = history)
+        val failedAttempts = LinkedBlockingQueue<Unit>()
+        val failure =
+            DiscordErrorAlerts({
+                failedAttempts.add(Unit)
+                error("synthetic failure")
+            }, history = history)
+        try {
+            success.notifyStartup(kinds, "Synthetic startup summary")
+            assertThat(messages.poll(5, TimeUnit.SECONDS)).isNotNull()
+            failure.notifyStartup(kinds, "Synthetic startup summary")
+            assertThat(failedAttempts.poll(5, TimeUnit.SECONDS)).isNotNull()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while ((finished("SENT").size < kinds.size || finished("FAILED").size < kinds.size) && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+            }
+            assertThat(finished("SENT")).containsExactlyInAnyOrderElementsOf(kinds.map { it.name })
+            assertThat(finished("FAILED")).containsExactlyInAnyOrderElementsOf(kinds.map { it.name })
+            assertThat(messages.poll(200, TimeUnit.MILLISECONDS)).isNull()
+            assertThat(failedAttempts.poll(200, TimeUnit.MILLISECONDS)).isNull()
+        } finally {
+            success.close()
+            failure.close()
+            jdbc.sql("DELETE FROM admin_alert WHERE $selected AND delivery_status IN ('SENT', 'FAILED')").update()
+        }
+    }
+
     private fun countMailAlerts(): Long =
         jdbc.sql("SELECT count(*) FROM admin_alert WHERE kind = 'MAIL_SYSTEM_DISABLED'").query(Long::class.java).single()
 

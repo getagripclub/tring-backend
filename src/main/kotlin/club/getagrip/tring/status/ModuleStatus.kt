@@ -79,7 +79,12 @@ data class ModuleStatusView(
 
 internal data class ModuleStartupSummary(
     val snapshot: ModuleStatusView,
-)
+) {
+    val lines: List<String> =
+        snapshot.modules.map {
+            "${it.module}: ${it.configuration}/${it.configurationReason}; ${it.runtime}/${it.runtimeReason}"
+        }
+}
 
 internal data class ModuleTransition(
     val module: ModuleId,
@@ -163,8 +168,16 @@ class ModuleStatusRegistry(
     fun startReporting() {
         if (reporting) return
         reporting = true
+        val summary = ModuleStartupSummary(snapshot())
+        summary.snapshot.modules.zip(summary.lines).forEach { (module, status) ->
+            if (module.unhealthy()) {
+                log.warn("Module startup status (instance {}): {}", instanceId, status)
+            } else {
+                log.info("Module startup status (instance {}): {}", instanceId, status)
+            }
+        }
         try {
-            publisher.publishEvent(ModuleStartupSummary(snapshot()))
+            publisher.publishEvent(summary)
         } catch (_: RuntimeException) {
             log.warn("Module startup summary could not be queued")
         }

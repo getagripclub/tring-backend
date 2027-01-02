@@ -23,10 +23,7 @@ internal class ModuleAlertListener(
                     }
                 }
             }
-        val content =
-            modules.joinToString("\n", prefix = "[Tring] Startup module summary\n") {
-                "${it.module}: ${it.configuration}/${it.configurationReason}; ${it.runtime}/${it.runtimeReason}"
-            }
+        val content = event.lines.joinToString("\n", prefix = "[Tring] Startup module summary\n")
         alerts.notifyStartup(kinds, content)
     }
 
