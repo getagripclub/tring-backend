@@ -22,7 +22,6 @@ import org.springframework.web.client.RestClient
 import java.time.Duration
 import java.time.Instant
 import java.util.EnumMap
-import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -36,6 +35,7 @@ enum class ErrorAlertKind(
     HOLIDAY_SYNC("정기 공휴일 동기화가 실패했어요."),
     MAIL_SYSTEM_DISABLED("이메일 발송 시스템이 활성화되지 않았어요."),
     DDAY_NAME_BACKFILL("일정 제목 암호화 이관에 실패했어요."),
+    MODULE_STARTUP_SUMMARY("Startup module summary"),
     MODULE_GOOGLE_LOGIN_UNAVAILABLE("GOOGLE_LOGIN 모듈에 설정 또는 동작 문제가 발생했습니다."),
     MODULE_GOOGLE_LOGIN_RECOVERED("GOOGLE_LOGIN 모듈이 복구되었습니다."),
     MODULE_APPLE_LOGIN_UNAVAILABLE("APPLE_LOGIN 모듈에 설정 또는 동작 문제가 발생했습니다."),
@@ -176,6 +176,20 @@ class DiscordErrorAlerts internal constructor(
         sendDiscord: Boolean,
     ) = enqueue(kind, sendDiscord, applyCooldown = false)
 
+    @Synchronized
+    internal fun notifyStartup(
+        kinds: List<ErrorAlertKind>,
+        content: String,
+    ) {
+        if (send == null && history == null) return
+        val occurredAt = Instant.now()
+        try {
+            executor.execute { dispatch(kinds, occurredAt, true, content) }
+        } catch (_: RejectedExecutionException) {
+            log.warn("Tring startup summary queue full or stopping")
+        }
+    }
+
     private fun enqueue(
         kind: ErrorAlertKind,
         sendDiscord: Boolean,
@@ -186,7 +200,7 @@ class DiscordErrorAlerts internal constructor(
         if (applyCooldown && lastQueued[kind]?.let { now - it < cooldown } == true) return
         val occurredAt = Instant.now()
         try {
-            executor.execute { dispatch(kind, occurredAt, sendDiscord) }
+            executor.execute { dispatch(listOf(kind), occurredAt, sendDiscord, "[Tring] ${kind.description} 자세한 로컬 로그는 운영 서버에서 확인하세요.") }
             if (applyCooldown) lastQueued[kind] = now
         } catch (_: RejectedExecutionException) {
             // Keep request handling nonblocking when the bounded worker is full or stopping.
@@ -195,16 +209,19 @@ class DiscordErrorAlerts internal constructor(
     }
 
     private fun dispatch(
-        kind: ErrorAlertKind,
+        kinds: List<ErrorAlertKind>,
         occurredAt: Instant,
         sendDiscord: Boolean,
+        content: String,
     ) {
-        val id: UUID? =
-            try {
-                history?.record(kind, occurredAt)
-            } catch (_: RuntimeException) {
-                log.warn("Tring alert history insert failed: {}", kind)
-                null
+        val ids =
+            kinds.mapNotNull { kind ->
+                try {
+                    history?.record(kind, occurredAt)
+                } catch (_: RuntimeException) {
+                    log.warn("Tring alert history insert failed: {}", kind)
+                    null
+                }
             }
         val status =
             if (send == null || !sendDiscord) {
@@ -213,7 +230,7 @@ class DiscordErrorAlerts internal constructor(
                 try {
                     send(
                         mapOf(
-                            "content" to "[Tring] ${kind.description} 자세한 로컬 로그는 운영 서버에서 확인하세요.",
+                            "content" to content,
                             "allowed_mentions" to mapOf("parse" to emptyList<String>()),
                         ),
                     )
@@ -221,16 +238,16 @@ class DiscordErrorAlerts internal constructor(
                     AlertDeliveryStatus.SENT
                 } catch (_: RuntimeException) {
                     // An HTTP exception may include the webhook credential; never log it.
-                    log.warn("Tring Discord alert delivery failed: {}", kind)
+                    log.warn("Tring Discord alert delivery failed: {}", kinds.first())
                     moduleStatus?.observe(ModuleId.DISCORD, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
                     AlertDeliveryStatus.FAILED
                 }
             }
-        if (id != null) {
+        ids.forEach { id ->
             try {
                 history?.finish(id, status)
             } catch (_: RuntimeException) {
-                log.warn("Tring alert history status update failed: {}", kind)
+                log.warn("Tring alert history status update failed: {}", kinds.first())
             }
         }
     }

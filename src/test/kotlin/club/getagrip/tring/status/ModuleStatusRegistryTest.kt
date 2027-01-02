@@ -5,6 +5,9 @@ import club.getagrip.tring.notification.FcmPushTransport
 import club.getagrip.tring.time.StorageClock
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.mock.env.MockEnvironment
 import java.time.Clock
@@ -24,7 +27,9 @@ class ModuleStatusRegistryTest {
         registry.configure(ModuleId.DISCORD, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
         registry.startReporting()
         assertThat(state(ModuleId.GOOGLE_LOGIN).runtime).isEqualTo(RuntimeState.UNKNOWN)
-        assertThat(events).containsExactly(ModuleTransition(ModuleId.DISCORD, false, true))
+        assertThat(events).containsExactly(ModuleStartupSummary(registry.snapshot()))
+        registry.startReporting()
+        assertThat(events).hasSize(1)
         registry.observe(ModuleId.EMAIL, RuntimeState.UP, RuntimeReason.SUCCEEDED)
         assertThat(state(ModuleId.EMAIL).runtime).isEqualTo(RuntimeState.UNKNOWN)
         now.advance()
@@ -41,7 +46,7 @@ class ModuleStatusRegistryTest {
         now.advance()
         registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.UP, RuntimeReason.SUCCEEDED)
         assertThat(events).containsExactly(
-            ModuleTransition(ModuleId.DISCORD, false, true),
+            events.first() as ModuleStartupSummary,
             ModuleTransition(ModuleId.GOOGLE_LOGIN, false, false),
             ModuleTransition(ModuleId.GOOGLE_LOGIN, true, false),
         )
@@ -52,11 +57,17 @@ class ModuleStatusRegistryTest {
     fun `a candidate process cannot replace the active instance snapshot`() {
         registry.configure(ModuleId.EMAIL, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
         registry.observe(ModuleId.EMAIL, RuntimeState.UP, RuntimeReason.SUCCEEDED)
-        val candidate = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher {})
+        val candidateEvents = mutableListOf<Any>()
+        val candidate = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher { candidateEvents.add(it) })
         candidate.configure(ModuleId.EMAIL, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
         assertThat(candidate.snapshot().instanceId).isNotEqualTo(registry.snapshot().instanceId)
         assertThat(state(ModuleId.EMAIL).runtime).isEqualTo(RuntimeState.UP)
         assertThat(candidate.snapshot().modules.size).isEqualTo(ModuleId.entries.size)
+        registry.startReporting()
+        candidate.startReporting()
+        candidate.startReporting()
+        assertThat(events).containsExactly(ModuleStartupSummary(registry.snapshot()))
+        assertThat(candidateEvents).containsExactly(ModuleStartupSummary(candidate.snapshot()))
         for (module in ModuleId.entries) {
             assertThat(ErrorAlertKind.valueOf("MODULE_${module.name}_UNAVAILABLE").name.length).isLessThanOrEqualTo(64)
             assertThat(ErrorAlertKind.valueOf("MODULE_${module.name}_RECOVERED").name.length).isLessThanOrEqualTo(64)
@@ -78,6 +89,22 @@ class ModuleStatusRegistryTest {
         assertThat(invalid.available).isFalse()
         assertThat(state(ModuleId.FCM).configuration).isEqualTo(ConfigurationState.INVALID)
         assertThat(state(ModuleId.FCM).runtime).isEqualTo(RuntimeState.UNKNOWN)
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `startup logs each module once even if publishing fails`(output: CapturedOutput) {
+        val unavailable = ModuleStatusRegistry(StorageClock(now), ApplicationEventPublisher { error("synthetic secret") })
+        unavailable.configure(ModuleId.DISCORD, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
+        unavailable.configure(ModuleId.EMAIL, ConfigurationState.DISABLED, ConfigurationReason.INTENTIONALLY_DISABLED)
+        unavailable.startReporting()
+        unavailable.startReporting()
+        val instance = unavailable.snapshot().instanceId
+        for (module in ModuleId.entries) {
+            assertThat(output.all).containsOnlyOnce("Module startup status (instance $instance): $module:")
+        }
+        assertThat(output.all).contains("DISCORD: MISSING/MISSING_SETTING", "EMAIL: DISABLED/INTENTIONALLY_DISABLED")
+        assertThat(output.all).doesNotContain("synthetic secret")
     }
 
     private fun state(module: ModuleId) = registry.snapshot().modules.single { it.module == module }

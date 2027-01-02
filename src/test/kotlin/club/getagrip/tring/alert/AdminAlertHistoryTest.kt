@@ -2,12 +2,24 @@ package club.getagrip.tring.alert
 
 import club.getagrip.tring.mail.EmailResult
 import club.getagrip.tring.mail.EmailService
+import club.getagrip.tring.status.ConfigurationReason
+import club.getagrip.tring.status.ConfigurationState
+import club.getagrip.tring.status.ModuleAlertListener
+import club.getagrip.tring.status.ModuleId
+import club.getagrip.tring.status.ModuleStartupSummary
+import club.getagrip.tring.status.ModuleStatusRegistry
+import club.getagrip.tring.status.ModuleTransition
+import club.getagrip.tring.status.RuntimeReason
+import club.getagrip.tring.status.RuntimeState
+import club.getagrip.tring.time.StorageClock
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.jdbc.core.simple.JdbcClient
+import java.time.Clock
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -19,6 +31,7 @@ class AdminAlertHistoryTest(
 ) {
     @BeforeEach
     fun clear() {
+        awaitStatus(ErrorAlertKind.MODULE_STARTUP_SUMMARY, "DISABLED")
         awaitStatus(ErrorAlertKind.MAIL_SYSTEM_DISABLED, "DISABLED")
         jdbc.sql("DELETE FROM admin_alert WHERE kind IN ('HTTP_5XX', 'HOLIDAY_SYNC', 'DDAY_NAME_BACKFILL')").update()
     }
@@ -92,6 +105,104 @@ class AdminAlertHistoryTest(
             assertThat(emailService.send("person@example.test", "subject", "body")).isEqualTo(EmailResult.DISABLED)
         }
         assertThat(countMailAlerts()).isEqualTo(before)
+    }
+
+    @Test
+    fun `startup summary sends one message with distinct states and retains live transitions`() {
+        val messages = LinkedBlockingQueue<Map<String, Any>>()
+        lateinit var listener: ModuleAlertListener
+        val registry =
+            ModuleStatusRegistry(
+                StorageClock(Clock.systemUTC()),
+                ApplicationEventPublisher { event ->
+                    when (event) {
+                        is ModuleStartupSummary -> listener.onStartup(event)
+                        is ModuleTransition -> listener.onTransition(event)
+                    }
+                },
+            )
+        val alerts = DiscordErrorAlerts({ messages.add(it) }, moduleStatus = registry)
+        listener = ModuleAlertListener(alerts)
+        try {
+            registry.configure(ModuleId.EMAIL, ConfigurationState.DISABLED, ConfigurationReason.INTENTIONALLY_DISABLED)
+            registry.configure(ModuleId.APPLE_LOGIN, ConfigurationState.INVALID, ConfigurationReason.INVALID_SETTING)
+            registry.configure(ModuleId.KAKAO_LOGIN, ConfigurationState.MISSING, ConfigurationReason.MISSING_SETTING)
+            registry.configure(ModuleId.GOOGLE_LOGIN, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+            registry.configure(ModuleId.JWT, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+            registry.observe(ModuleId.JWT, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+            registry.configure(ModuleId.FCM, ConfigurationState.VALID, ConfigurationReason.VALIDATED)
+            registry.observe(ModuleId.FCM, RuntimeState.DOWN, RuntimeReason.AUTHORIZATION_FAILED)
+            registry.startReporting()
+            registry.startReporting()
+            val payload = messages.poll(5, TimeUnit.SECONDS)
+            assertThat(payload).isNotNull()
+            val content = payload!!["content"].toString()
+            assertThat(content.length).isLessThanOrEqualTo(2000)
+            assertThat(content).contains(
+                "EMAIL: DISABLED/INTENTIONALLY_DISABLED",
+                "APPLE_LOGIN: INVALID/INVALID_SETTING",
+                "KAKAO_LOGIN: MISSING/MISSING_SETTING",
+                "GOOGLE_LOGIN: VALID/VALIDATED; UNKNOWN/NOT_OBSERVED",
+                "JWT: VALID/VALIDATED; UP/SUCCEEDED",
+                "FCM: VALID/VALIDATED; DOWN/AUTHORIZATION_FAILED",
+                "NAVER_LOGIN: UNCHECKED/NOT_CHECKED",
+            )
+            assertThat(payload["allowed_mentions"]).isEqualTo(mapOf("parse" to emptyList<String>()))
+            assertThat(messages.poll(200, TimeUnit.MILLISECONDS)).isNull()
+            registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+            assertThat(messages.poll(5, TimeUnit.SECONDS)?.get("content").toString()).contains("GOOGLE_LOGIN")
+            registry.observe(ModuleId.GOOGLE_LOGIN, RuntimeState.UP, RuntimeReason.SUCCEEDED)
+            assertThat(messages.poll(5, TimeUnit.SECONDS)?.get("content").toString()).contains("GOOGLE_LOGIN")
+            registry.observe(ModuleId.DISCORD, RuntimeState.DOWN, RuntimeReason.PROVIDER_UNAVAILABLE)
+            assertThat(messages.poll(200, TimeUnit.MILLISECONDS)).isNull()
+        } finally {
+            alerts.close()
+        }
+    }
+
+    @Test
+    fun `all history rows share one startup delivery outcome`() {
+        val kinds =
+            listOf(
+                ErrorAlertKind.MODULE_STARTUP_SUMMARY,
+                ErrorAlertKind.MODULE_APPLE_LOGIN_UNAVAILABLE,
+                ErrorAlertKind.MAIL_SYSTEM_DISABLED,
+            )
+        val selected = "kind IN ('MODULE_STARTUP_SUMMARY', 'MODULE_APPLE_LOGIN_UNAVAILABLE', 'MAIL_SYSTEM_DISABLED')"
+
+        fun finished(status: String): List<String?> =
+            jdbc
+                .sql("SELECT kind FROM admin_alert WHERE $selected AND delivery_status = :status AND finished_at IS NOT NULL")
+                .param("status", status)
+                .query(String::class.java)
+                .list()
+
+        val messages = LinkedBlockingQueue<Map<String, Any>>()
+        val success = DiscordErrorAlerts({ messages.add(it) }, history = history)
+        val failedAttempts = LinkedBlockingQueue<Unit>()
+        val failure =
+            DiscordErrorAlerts({
+                failedAttempts.add(Unit)
+                error("synthetic failure")
+            }, history = history)
+        try {
+            success.notifyStartup(kinds, "Synthetic startup summary")
+            assertThat(messages.poll(5, TimeUnit.SECONDS)).isNotNull()
+            failure.notifyStartup(kinds, "Synthetic startup summary")
+            assertThat(failedAttempts.poll(5, TimeUnit.SECONDS)).isNotNull()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while ((finished("SENT").size < kinds.size || finished("FAILED").size < kinds.size) && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+            }
+            assertThat(finished("SENT")).containsExactlyInAnyOrderElementsOf(kinds.map { it.name })
+            assertThat(finished("FAILED")).containsExactlyInAnyOrderElementsOf(kinds.map { it.name })
+            assertThat(messages.poll(200, TimeUnit.MILLISECONDS)).isNull()
+            assertThat(failedAttempts.poll(200, TimeUnit.MILLISECONDS)).isNull()
+        } finally {
+            success.close()
+            failure.close()
+            jdbc.sql("DELETE FROM admin_alert WHERE $selected AND delivery_status IN ('SENT', 'FAILED')").update()
+        }
     }
 
     private fun countMailAlerts(): Long =
